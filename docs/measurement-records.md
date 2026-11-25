@@ -135,8 +135,11 @@ Initial failed operations retain their nonzero execution outcome. Dev preserves 
 probe stdout/stderr and process exit code inside `result`.
 Reading projected files and Git submits no GPU work and does not recreate old profiler artifacts.
 ABBA accepts `--baseline-commit`; Runtime validates reachability and exports the source privately.
-Root `PROGRESS.md` returns observed
-per-shape minima from eligible passing full Evaluations, not a measured composite kernel.
+Root `PROGRESS.md` summarizes the latest visible measurement, each lineage's best accepted
+submission, and (for multiple visible lineages) the global accepted winner. Its per-Shape minima
+come from eligible full Evaluations of accepted submissions, not a measured composite kernel.
+Research navigation lives in `research-library/index.md`, linked once from `PROGRESS.md` when
+enabled. The progress page does not duplicate Idea lists, focus or queues, or prescribe next actions.
 
 In pooled search, each lineage sees its local Records, Records cited by the Direction/Experiment
 revisions currently visible to that lineage, and passing standard full Evaluates. Accepted submissions

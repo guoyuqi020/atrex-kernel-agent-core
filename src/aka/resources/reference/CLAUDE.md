@@ -56,8 +56,10 @@ operations and request schemas. Do not infer a different workflow from unrelated
   do not add independent retry loops or resubmit an unknown outcome.
 - Env is read-only discovery. Its complete redacted capability data uses the same canonical
   Runtime result contract and is archived in the central Store; it is not correctness/performance evidence.
-- Root `PROGRESS.md` is a compact read-only index of the incumbent, measured frontier, and enabled
-  research state that Runtime regenerates after accepted state changes. Direction and Experiment files contain fallible hypotheses and interpretations;
+- Root `PROGRESS.md` is a Runtime-generated, read-only overview of measured results, accepted
+  submissions and their per-Shape frontier. It links to `research-library/index.md` when research
+  is enabled; Idea and Experiment navigation lives there. Choose the next work yourself from
+  the source, research and measurement evidence. Research interpretations are fallible;
   Gateway Records remain measurement authority.
 
 ## Research and commit review

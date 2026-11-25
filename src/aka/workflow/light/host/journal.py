@@ -2316,45 +2316,14 @@ def _read_experiment_reference_archive(
 def _progress_markdown(
     board: Mapping[str, object],
     *,
-    modules: AbstractSet[str] = frozenset({"directions", "experiments"}),
+    modules: AbstractSet[str] = frozenset({"ideas", "experiments"}),
 ) -> bytes:
-    """Render a concise Ruibo-style current-state page from trusted projections."""
+    """Render measured and submitted state, with a single research navigation entry."""
     modules = frozenset(modules)
     frontier = board.get("pareto_frontier")
     frontier = frontier if isinstance(frontier, Mapping) else {}
     rows = frontier.get("best_by_shape")
     rows = rows if isinstance(rows, Mapping) else {}
-    direction_groups: dict[str, list[dict[str, object]]] = {
-        status: [] for status in _DIRECTION_PROJECTION_STATUSES
-    }
-    seen_directions: set[str] = set()
-    for collection in (
-        board.get("open_queue"),
-        board.get("paused_directions"),
-        board.get("shared_direction_pool"),
-        board.get("shared_paused_directions"),
-        board.get("closed_directions"),
-    ):
-        for raw in collection if isinstance(collection, list) else ():
-            if not isinstance(raw, Mapping):
-                continue
-            item = deepcopy(dict(raw))
-            direction_id = item.get("direction_id")
-            raw_status = item.get("status")
-            status = (
-                "in_progress"
-                if isinstance(raw_status, str) and raw_status.startswith("in_progress(")
-                else raw_status
-            )
-            if (
-                not isinstance(direction_id, str)
-                or direction_id in seen_directions
-                or status not in direction_groups
-            ):
-                continue
-            seen_directions.add(direction_id)
-            direction_groups[status].append(item)
-
     def text(value: object, *, empty: str = "none") -> str:
         if value is None or value == "":
             return empty
@@ -2384,79 +2353,6 @@ def _progress_markdown(
         lineage_winner if isinstance(lineage_winner, Mapping) else {}
     )
     visible_lineage_ids = set(lineages) | set(lineage_winners)
-    raw_active_ids = current.get("active_direction_ids")
-    active_ids = (
-        [item for item in raw_active_ids if isinstance(item, str)]
-        if isinstance(raw_active_ids, list)
-        else [current["active_direction_id"]]
-        if isinstance(current.get("active_direction_id"), str)
-        else []
-    )
-    local_queue = [
-        deepcopy(dict(item))
-        for item in board.get("open_queue", [])
-        if isinstance(item, Mapping)
-    ]
-    local_queue.sort(key=lambda item: (
-        item.get("local_rank") if type(item.get("local_rank")) is int else 1 << 30,
-        str(item.get("direction_id", "")),
-    ))
-    local_paused = [
-        deepcopy(dict(item))
-        for item in board.get("paused_directions", [])
-        if isinstance(item, Mapping)
-    ]
-    local_paused.sort(key=lambda item: (
-        item.get("local_rank") if type(item.get("local_rank")) is int else 1 << 30,
-        str(item.get("direction_id", "")),
-    ))
-    peer_queue = [
-        deepcopy(dict(item))
-        for item in board.get("shared_direction_pool", [])
-        if isinstance(item, Mapping)
-    ]
-    peer_queue.sort(key=lambda item: (
-        item.get("shared_rank") if type(item.get("shared_rank")) is int else 1 << 30,
-        str(item.get("direction_id", "")),
-    ))
-    peer_paused = [
-        deepcopy(dict(item))
-        for item in board.get("shared_paused_directions", [])
-        if isinstance(item, Mapping)
-    ]
-    peer_paused.sort(key=lambda item: (
-        item.get("shared_rank") if type(item.get("shared_rank")) is int else 1 << 30,
-        str(item.get("direction_id", "")),
-    ))
-    active = [
-        item
-        for direction_id in active_ids
-        for item in local_queue
-        if item.get("direction_id") == direction_id
-    ]
-    focus_direction_id = current.get("focus_direction_id")
-    focus = next(
-        (
-            item
-            for item in active
-            if item.get("direction_id") == focus_direction_id
-        ),
-        None,
-    )
-    selected = (
-        focus
-        or (active[0] if active else None)
-        or (local_queue[0] if local_queue else None)
-        or (peer_queue[0] if peer_queue else {})
-    ) if "directions" in modules else {}
-    blocked = (
-        [item for item in local_paused if item.get("status") == "blocked"]
-        if "directions" in modules else []
-    )
-    blocked.sort(key=lambda item: (
-        item.get("local_rank") if type(item.get("local_rank")) is int else 1 << 30,
-        str(item.get("direction_id", "")),
-    ))
     def finite(value: object) -> float | None:
         return (
             float(value)
@@ -2515,59 +2411,20 @@ def _progress_markdown(
         f"{commit(latest.get('gateway_record_id'))}."
         if latest else "none recorded."
     )
-    suggested_next_work = (
-        (
-            f"{text(selected.get('name'), empty='unnamed Direction')} — "
-            "choose its next concrete probe from the Direction plan, latest code, "
-            "Experiments and Gateway Records."
+    latest_error = latest.get("error")
+    latest_error = latest_error if isinstance(latest_error, Mapping) else {}
+    error_class = latest_error.get("error_class")
+    if latest.get("status") in {"failed", "cancelled"} and error_class in {"infra", "timeout"}:
+        infrastructure_issue = (
+            f"{text(error_class)}: "
+            f"{text(latest_error.get('message') or latest_error.get('reason'))}; "
+            f"evidence {commit(latest.get('gateway_record_id'))}."
         )
-        if selected and selected.get("access") == "local_writable"
-        else (
-            f"Review the Shared direction pool, starting with {commit(selected.get('direction_id'))}; "
-            "absorb compatible peer mechanisms and evidence into one local Direction, cite every "
-            "source ID in `derived_from_direction_ids`, then start that local identity."
-        )
-        if selected and selected.get("access") == "peer_read_only"
-        else (
-            "review the visible Experiments and measurement evidence, then choose the highest-value next probe."
-            if "experiments" in modules
-            else "choose the highest-value next probe from the current Kernel and measurement evidence."
-        )
-    )
-    if blocked:
-        blocker = blocked[0]
-        blocker_text = (
-            f"{text(blocker.get('name'), empty='unnamed blocked Direction')} — "
-            f"{text(blocker.get('analysis'), empty='no concrete blocker analysis recorded').rstrip('.;')}"
-        )
-        if blocker.get("reopen_condition"):
-            blocker_text += (
-                f"; reopen when: {text(blocker.get('reopen_condition')).rstrip('.;')}"
-            )
-        blocker_text += "."
     else:
-        latest_error = latest.get("error")
-        latest_error = latest_error if isinstance(latest_error, Mapping) else {}
-        error_class = latest_error.get("error_class")
-        if latest.get("status") in {"failed", "cancelled"} and error_class in {
-            "infra", "timeout"
-        }:
-            blocker_text = (
-                f"latest Gateway operation is blocked by {text(error_class)}: "
-                f"{text(latest_error.get('message') or latest_error.get('reason'))}; "
-                f"evidence {commit(latest.get('gateway_record_id'))}."
-            )
-        else:
-            blocker_text = "none recorded."
+        infrastructure_issue = "none in the latest visible result."
     research_locations = ["`records/<gateway_record_id>.json`"]
-    if "directions" in modules:
-        research_locations.append(
-            "`research-library/directions/<direction_id>/vN/direction.json`"
-        )
-    if "experiments" in modules:
-        research_locations.append(
-            "`research-library/experiments/<experiment_id>/vN/experiment.json`"
-        )
+    if modules:
+        research_locations.append("[Research index](research-library/index.md)")
     lines = [
         "# Current state",
         "",
@@ -2579,150 +2436,23 @@ def _progress_markdown(
         f"- **Current lineage:** `{current_lineage}`.",
         f"- **Last measured working Kernel commit ID:** {commit(current.get('working_kernel_commit_id'))}.",
         f"- **Latest visible Gateway result and scope:** {latest_result_text}",
-        f"- **Suggested next work/probe:** {suggested_next_work}",
-        f"- **Current real blocker:** {blocker_text}",
-        *([
-            (
-            "- **Active Directions:** " + "; ".join(
-                f"{text(item.get('name'))} (`{item.get('direction_id')}`)" for item in active
-            ) + "."
-            if active else "- **Active Directions:** none."
-            ),
-            f"- **Focus Direction:** {commit(focus_direction_id)}.",
-            f"- **Objective:** {text(selected.get('objective'), empty='none established')}",
-        ] if "directions" in modules else []),
+        f"- **Latest visible infrastructure issue:** {infrastructure_issue}",
         "",
-        "Visible evidence and research projections: " + ", ".join(research_locations) + ".",
-        *([
-            "Experiment files declare `owner_lineage` and `access`; revise only "
-            "`local_writable` Experiments and extend `peer_read_only` evidence with a new local record."
-        ] if "experiments" in modules else []),
+        "Evidence and research: " + ", ".join(research_locations) + ".",
         "",
         "## Lineages",
         "",
-        (
-            "| Lineage | Last measured Kernel commit ID | Best accepted submission | Focus Direction | Active Directions |"
-            if "directions" in modules
-            else "| Lineage | Last measured Kernel commit ID | Best accepted submission |"
-        ),
-        "| --- | --- | --- | --- | --- |" if "directions" in modules else "| --- | --- | --- |",
+        "| Lineage | Last measured Kernel commit ID | Best accepted submission |",
+        "| --- | --- | --- |",
     ]
     for lineage, raw in sorted(lineages.items()):
         item = raw if isinstance(raw, Mapping) else {}
-        row = (
-            f"| `{text(lineage)}` | {commit(item.get('working_kernel_commit_id'))} | "
-            f"{commit((lineage_winners.get(lineage) or {}).get('kernel_commit_id'))}"
-        )
-        if "directions" in modules:
-            raw_ids = item.get("active_direction_ids")
-            ids = (
-                [value for value in raw_ids if isinstance(value, str)]
-                if isinstance(raw_ids, list)
-                else [item["active_direction_id"]]
-                if isinstance(item.get("active_direction_id"), str)
-                else []
-            )
-            row += " | " + commit(item.get("focus_direction_id"))
-            row += " | " + (", ".join(commit(value) for value in ids) or "none")
-        lines.append(row + " |")
-    if not lineages:
         lines.append(
-            "| _none_ | none | none | none | none |"
-            if "directions" in modules else "| _none_ | none | none |"
+            f"| `{text(lineage)}` | {commit(item.get('working_kernel_commit_id'))} | "
+            f"{commit((lineage_winners.get(lineage) or {}).get('kernel_commit_id'))} |"
         )
-    if "directions" in modules:
-        def append_directions(
-            heading, entries, *, rank_field=None, rank_label="", total=None
-        ):
-            lines.extend([f"### {heading}", ""])
-            if type(total) is int and total > len(entries):
-                lines.extend([
-                    f"_Showing {len(entries)} of {total}; inspect the Direction directories for the full catalog._",
-                    "",
-                ])
-            if not entries:
-                lines.extend(["_None._", ""])
-                return
-            for index, item in enumerate(entries, 1):
-                rank = item.get(rank_field) if rank_field else None
-                rank_text = (
-                    f"{rank_label} #{rank}; " if type(rank) is int else ""
-                )
-                raw_status = item.get("status")
-                owner = ""
-                if isinstance(raw_status, str) and raw_status.startswith("in_progress("):
-                    owner = (
-                        f"owner `{raw_status.removeprefix('in_progress(').removesuffix(')')}`; "
-                    )
-                proposer = item.get("owner_lineage", item.get("proposed_by"))
-                proposer_text = (
-                    f"proposed by `{text(proposer)}`; "
-                    if isinstance(proposer, str) and proposer else ""
-                )
-                access = item.get("access")
-                access_text = (
-                    f"access `{access}`; "
-                    if access in {"local_writable", "peer_read_only"} else ""
-                )
-                status = (
-                    raw_status.split("(", 1)[0]
-                    if isinstance(raw_status, str) else "unknown"
-                )
-                lines.append(
-                    f"{index}. **{text(item.get('name'), empty='unnamed')}** "
-                    f"(`{text(item.get('direction_id'))}`) — "
-                    f"{rank_text}status `{status}`; {proposer_text}{owner}{access_text}"
-                    f"scope `{text(item.get('change_scope'), empty='incremental')}`."
-                )
-                if item.get("direction_id"):
-                    lines.append(
-                        f"   - [Attempt history](research-library/directions/{item['direction_id']}/attempts.md)"
-                    )
-                for label, field in (
-                    ("Objective", "objective"),
-                    ("Applicability", "applicability"),
-                    ("Expected benefit", "expected_benefit"),
-                    ("Current assessment", "analysis"),
-                    ("Reopen when", "reopen_condition"),
-                ):
-                    if item.get(field):
-                        lines.append(f"   - {label}: {text(item.get(field))}")
-                if item.get("claim_review_quality"):
-                    lines.append(
-                        f"   - Claim review quality: {text(item.get('claim_review_quality'))}"
-                    )
-            lines.append("")
-
-        closed = [
-            item
-            for status in ("completed", "abandoned")
-            for item in direction_groups[status]
-        ]
-        closed.sort(key=lambda item: str(item.get("direction_id", "")))
-        lines.extend(["", "## Directions", ""])
-        append_directions(
-            "Local work queue", local_queue,
-            rank_field="local_rank", rank_label="local rank",
-            total=board.get("open_queue_total"),
-        )
-        append_directions(
-            "Paused local directions", local_paused,
-            rank_field="local_rank", rank_label="local rank",
-            total=board.get("paused_directions_total"),
-        )
-        append_directions(
-            "Shared direction pool", peer_queue,
-            rank_field="shared_rank", rank_label="shared rank",
-            total=board.get("shared_direction_pool_total"),
-        )
-        append_directions(
-            "Paused shared directions", peer_paused,
-            rank_field="shared_rank", rank_label="shared rank",
-            total=board.get("shared_paused_directions_total"),
-        )
-        append_directions(
-            "Terminal directions", closed, total=board.get("closed_directions_total")
-        )
+    if not lineages:
+        lines.append("| _none_ | none | none |")
     lines.extend([
         "## Accepted-submission per-Shape Pareto frontier",
         "",
