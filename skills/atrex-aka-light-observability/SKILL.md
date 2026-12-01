@@ -1,6 +1,6 @@
 ---
 name: atrex-aka-light-observability
-description: Inspect and export AKA Light campaign evidence with the eight supported observability tools. Use for lineage or trajectory status, Direction/Experiment state, token usage, evaluated or submitted Kernel history, accepted winners, Runtime and Agate call statistics, Gateway-to-Job tracing, raw evidence export, or diagnosing Light progress without mutating the campaign. Do not use for starting, stopping, restarting, cleaning, or modifying a campaign.
+description: Inspect and export AKA Light campaign evidence with the eight supported observability tools. Use for lineage or trajectory status, Idea/Experiment state, token usage, evaluated or submitted Kernel history, accepted winners, Runtime and Agate call statistics, Gateway-to-Job tracing, raw evidence export, or diagnosing Light progress without mutating the campaign. Do not use for starting, stopping, restarting, cleaning, or modifying a campaign.
 ---
 
 # AKA Light observability
@@ -18,7 +18,7 @@ installing the Python wheels alone does not update `observability/` or this Skil
 
 | User intent | Read | Primary tool |
 |---|---|---|
-| “状态如何”, “跑得怎么样”, lineage/Session/Direction/Experiment/token progress | [Lineage status](references/light-lineage-status.md) | `light_lineage_status.py` |
+| “状态如何”, “跑得怎么样”, lineage/Session/Idea/Experiment/token progress | [Lineage status](references/light-lineage-status.md) | `light_lineage_status.py` |
 | “最近在优化什么”, inspect current Agent work or Session friction | Run lineage status, then follow its [bounded conversation-tail procedure](references/light-lineage-status.md#inspect-what-the-agent-is-optimizing-now) | `light_lineage_status.py` + last 100 events from its `conversation_path` |
 | Evaluated Kernels, submission decisions, latency and token cost over time | `observability/USAGE.md` section 4 | `light_kernel_history.py` |
 | Accepted global or per-Shape winner | `observability/USAGE.md` section 5 | `light_kernel_best.py` |

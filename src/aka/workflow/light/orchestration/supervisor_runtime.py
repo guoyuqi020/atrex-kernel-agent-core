@@ -407,7 +407,7 @@ class _OperationHandler:
         if status >= 400:
             result = augment_error(result, route=self.route, request=request,
                 research_records=owner.journal_factory.research_records,
-                directions_enabled=owner.journal_factory.directions_enabled,
+                ideas_enabled=owner.journal_factory.ideas_enabled,
                 experiments_enabled=owner.journal_factory.experiments_enabled,
                 enabled_kinds=owner.config.agate_tools,
                 parser=None,
@@ -536,7 +536,7 @@ class SupervisorRuntime:
         if capability.journal:
             service = capability.journal.service
             service.observe_measurement(returned)
-            service.publish_research_files(synchronize=False, direction_ids=frozenset(),
+            service.publish_research_files(synchronize=False, idea_ids=frozenset(),
                 experiment_ids=frozenset(), record_ids=frozenset({task.record_id}))
         return returned
 
@@ -935,9 +935,11 @@ class SupervisorRuntime:
                         code="runtime_tool_disabled", next_action="Use python3 tools/sandbox.py --help for enabled tools.",
                         available_kinds=list(self.config.agate_tools), job_submitted=False)
             if words in (["--help"], ["-h"]):
+                from aka.resources.runtime_measurement import measurement_guidance
                 return {"operation": "help", "status": "completed", "result": {
                     "available_kinds": list(self.available_tools(capability)),
-                    "instruction": "Use --kind OPERATION --help; research and submission requests use --request-file."}}
+                    "measurement_skills": measurement_guidance(self.config.agate_tools),
+                    "instruction": "Use --kind OPERATION --help and the installed operation Skill for request syntax."}}
             with _validating_request():
                 from aka.evaluation.tool_requests import parse_tool_arguments
                 from aka.execution.command_syntax import requested_operation
@@ -968,13 +970,16 @@ class SupervisorRuntime:
                 schema = gateway_schema(kind, parser, enabled_kinds=self.config.agate_tools)
                 if "supported_kinds" in schema:
                     raise ValueError(f"--help requires one supported --kind ({', '.join(schema['supported_kinds'])}); got {kind!r}")
+            from aka.resources.runtime_measurement import measurement_guidance
             return {"operation": "help", "status": "completed", "result": {
                 "kind": kind, "request_schema": schema,
-                "optional_predictions": "--predictions JSON: JSON array of {scope, prediction}; frozen before new execution, not sent to Agate. Evaluate and Command/Dev only.",
-                "campaign_defaults": {"warmup": self.evaluation_configuration.warmup_iters,
+                "skill": measurement_guidance(self.config.agate_tools)[kind],
+                **({"optional_predictions": "--predictions JSON: JSON array of {scope, prediction}; frozen before new execution, not sent to Agate."}
+                   if kind in {"evaluate", "command", "dev"} else {}),
+                **({"campaign_defaults": {"warmup": self.evaluation_configuration.warmup_iters,
                     "bench": self.evaluation_configuration.bench_iters,
                     "step_timeout_seconds": self.config.evaluation_step_timeout},
-                "timing_policy": "Omitted timing options inherit Campaign policy. ABBA run timeout is derived from its schedule; explicit values are not clipped."}}
+                "timing_policy": "Omitted timing options inherit Campaign policy. ABBA run timeout is derived from its schedule; explicit values are not clipped."} if kind == "evaluate" else {})}}
 
         environment = dict(self.environment)
         environment.update(capability.context)
@@ -1107,7 +1112,7 @@ class SupervisorRuntime:
                 service.observe_measurement(agent_result)
                 if not response.get("reused"):
                     service.record_passing_full_evaluate_checkpoint(self.measurements.read(record_id))
-                service.publish_research_files(synchronize=False, direction_ids=frozenset(),
+                service.publish_research_files(synchronize=False, idea_ids=frozenset(),
                     experiment_ids=frozenset(), record_ids=frozenset({record_id}))
                 hint = service.experiment_recording_hint(agent_result)
                 if hint:
@@ -1159,7 +1164,7 @@ class SupervisorRuntime:
         except ValueError as error:
             evidence_hint = "Read PROGRESS.md, research-library/ and records/ for current evidence."
             raise AgentRequestError(str(error), next_action=(
-                "Correct the indicated field or lifecycle state, then retry. Read .agents/skills/runtime-records/references/journal.md. "
+                "Correct the indicated field, then retry. Read the installed Research or submit-kernel Skill for this operation. "
                 + evidence_hint)) from error
         response = {"exit_code": 0, "stdout": json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n", "stderr": ""}
         self.audit_process(capability, "journal", [str(request.get("operation"))],

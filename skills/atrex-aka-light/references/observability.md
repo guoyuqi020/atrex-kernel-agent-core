@@ -111,7 +111,7 @@ backend response.
 4. Classify as `infrastructure`, `candidate`, `policy`, `protocol`, or `unknown`; preserve the original error and do not relabel infrastructure as correctness.
 5. Inspect `shape_ids`, outer batch identity and reuse fields before claiming all Shapes reran.
 6. For a rejected submission, distinguish missing/failed Evaluate evidence from final-source review rejection.
-7. For research friction, inspect Direction/Experiment request, inline Review result and private audit; do not infer that a Review state changed the Kernel.
+7. For research friction, inspect Idea/Experiment request, inline Review result and private audit; do not infer that a Review state changed the Kernel.
 8. For pooled search, inspect each lineage independently and the last completed sharing boundary.
 
 Do not estimate missing token splits, active time, queue time or retry sleep from wall-clock
@@ -122,7 +122,7 @@ inventing values or returning explanatory placeholder fields.
 
 `PROGRESS.md` is a compact projection, not the complete Research Store. Use `light_lineage_status.py` to inspect:
 
-- local Direction queue, focus and lifecycle;
+- local Idea queue, focus and lifecycle;
 - shared discovery pool and source trajectory;
 - Experiment records and associated Gateway Record IDs;
 - claim-review quality and evidence eligibility;
@@ -148,7 +148,7 @@ Every managed main-Agent or Review invocation also archives a complete `conversa
 `token-usage.json` under Supervisor-private Campaign state. These raw Review transcripts are not
 projected into the optimizer workspace; only bounded verdicts and explicitly selected historical
 main-Agent evidence may be Agent-visible.
-Review archives live at `measurements/reviews/<submission-id|direction-id|experiment-id>/vN/`.
+Review archives live at `measurements/reviews/<submission-id|idea-id|experiment-id>/vN/`.
 The same Review directory owns persistent `home/` and `workspace/` siblings for native CLI resume;
 versioned audit files are never used as a substitute for native resume state. `captures/` retains
 failed and successful invocations. 审查结论、对话、token 及原生恢复状态统一存储在 Measurement

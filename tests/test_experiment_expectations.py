@@ -10,12 +10,12 @@ from aka.workflow.light.research import ResearchStore
 
 def state():
     return {"episode": 1, "state": "in_progress", "tool_modules": ["experiments"],
-            "central_research": {"directions": {}, "experiments": {}, "queue": []},
+            "central_research": {"ideas": {}, "experiments": {}, "queue": []},
             "experiments": []}
 
 
 def request():
-    return {"name": "Output layout probe", "intent": "Compare layouts", "interpretation": "Try a new layout",
+    return {"name": "Output layout probe", "content": "Compare layouts and record the observations.", "intent": "Compare layouts", "interpretation": "Try a new layout",
             "implementation": "Microbenchmark contiguous and strided stores",
             "expectations": [{"scope": "long sequences", "prediction": "Lower latency",
                               "observation": "No valid measurement yet", "assessment": "unresolved"}]}
@@ -68,18 +68,18 @@ def test_invalid_expectations_do_not_record_or_review(tmp_path, bad):
 
 def test_exposed_schema_matches_structured_request():
     import jsonschema
-    schema = journal_schema("experiment_record", {}, experiments_enabled=True, directions_enabled=False)
+    schema = journal_schema("experiment_record", {}, experiments_enabled=True, ideas_enabled=False)
     jsonschema.validate(request(), schema)
-    assert "direction_id" not in schema["properties"]
+    assert "idea_id" not in schema["properties"]
     assert set(schema["properties"]["expectations"]["items"]["properties"]["assessment"]["enum"]) == {"met", "missed", "unresolved"}
 
 
 def test_next_step_review_revision_and_projection(tmp_path):
     import jsonschema
-    from aka.workflow.light.host.journal import _direction_attempt_views
+    from aka.workflow.light.host.journal import _idea_attempt_views
     current, reviewed = state(), []
     value = dict(request(), next_step={'action': 'Preserve input reuse', 'reason': 'Repeated reads remain untested'})
-    schema = journal_schema('experiment_record', {}, experiments_enabled=True, directions_enabled=False)
+    schema = journal_schema('experiment_record', {}, experiments_enabled=True, ideas_enabled=False)
     jsonschema.validate(value, schema)
     result = record_experiment(current, tmp_path, value,
         review_claim=lambda kind, target: reviewed.append(deepcopy(target)) or {})
@@ -92,11 +92,12 @@ def test_next_step_review_revision_and_projection(tmp_path):
     store = ResearchStore(tmp_path / 'research')
     store.observe_experiment(experiment)
     assert 'Preserve input reuse' in str(store.board())
-    versions = {('directions','d',1): ('',{'name':'Parallelism'},{},set()),
-                ('experiments',eid,1): ('',dict(experiment,direction_id='d'),{},set())}
-    view = _direction_attempt_views(versions)['research-library/directions/d/attempts.md'].decode()
-    assert '| Next action | Reason |' in view
-    assert 'Preserve input reuse | Repeated reads remain untested' in view
+    versions = {('ideas','d',1): ('',{'name':'Parallelism'},{},set()),
+                ('experiments',eid,1): ('',dict(experiment,idea_id='d'),{},set())}
+    view = _idea_attempt_views(versions)['research-library/ideas/d/attempts.md'].decode()
+    assert '| Experiment ID | Title | Latest version | Document |' in view
+    assert f'{eid}/v1/experiment.md' in view
+    assert 'Preserve input reuse' not in view
     revision['next_step'] = {'action':'Test dispatch', 'reason':'Short shapes regressed'}
     record_experiment(current, tmp_path, revision)
     assert current['experiments'][0]['next_step']['action'] == 'Test dispatch'

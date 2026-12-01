@@ -68,9 +68,9 @@ class EpisodeWorkspace:
         policy = "This trajectory keeps one persistent Agent workspace and Git history across Episodes.\n"
         locations = ["root PROGRESS.md", "records/<gateway_record_id>.json"]
         if self.research_modules:
-            if "directions" in self.research_modules:
+            if "ideas" in self.research_modules:
                 locations.append(
-                    "research-library/directions/<direction_id>/vN/direction.json"
+                    "research-library/ideas/<idea_id>/vN/idea.json"
                 )
             if "experiments" in self.research_modules:
                 locations.append(

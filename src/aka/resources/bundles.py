@@ -18,20 +18,23 @@ def resource_path(relative: str = "") -> Path:
 
 
 _SKILLS = {
-    "gpu-measurement": "Request measurements through the selected Evaluation and Experiment.",
-    "runtime-records": "Read research evidence and maintain Direction/Experiment revisions.",
+    "gpu-measurement": "Navigate enabled Runtime measurement tools.",
+    "evaluate": "Measure correctness and latency or compare commits with ABBA.",
+    "command": "Run a custom remote probe and inspect outputs and artifacts.",
+    "runtime-records": "Consult, record and revise research documents.",
+    "submit-kernel": "Submit an evaluated Kernel commit or revise its submission review.",
     "kernel-wiki": "Query selected GPU kernel knowledge and reference material.",
     "ppu-acu-joint-profile": "Inspect PPU and ACU profiling evidence.",
     "autonomous-gpu-kernel-timeline": "Inspect an explicit GPU kernel timeline.",
 }
 _BUNDLES = {
     "measurement-session": (
-        ("gpu-measurement",),
+        ("gpu-measurement", "evaluate", "command"),
         (("measurement-session-client", "tools/sandbox.py", "tools/sandbox.py", "agent"),
          ("plugin-session-client", "tools/plugin.py", "tools/plugin.py", "agent"),
          ("measurement-session-instructions", "reference/CLAUDE.md", None, "runtime")),
     ),
-    "research-records": (("runtime-records",), ()),
+    "research-records": (("runtime-records", "submit-kernel"), ()),
     "flydsl-0.3.4": (
         (),
         (("dsl-flydsl-0-3-4", "reference/dsl/flydsl/0.3.4",

@@ -23,7 +23,7 @@ request checks authorization, workspace binding, deadlines, and revocation.
 | Research and submit-kernel validation | `aka.workflow.light.host.journal` |
 | Submission audit | `aka.workflow.light.long_horizon.submissions` |
 
-Direction and Experiment validation uses an in-memory snapshot of the Campaign Research Store.
+Idea and Experiment validation uses an in-memory snapshot of the Campaign Research Store.
 The Runtime does not materialize a compatibility Episode Journal or
 `research-transaction.json`; central Research, Submission, and Measurement stores are the only
 durable authorities.
@@ -32,11 +32,11 @@ Research records support the next implementation decision. Related candidate tri
 into one Experiment at a decision checkpoint, path switch, or sharing point; each Runtime measurement
 and its source identity is still archived independently. An Experiment summarizes observations,
 their measured scope, and the next action, with an unknown mechanism allowed. A supported Experiment
-does not require closing or immediately revising its Direction.
+does not require closing or immediately revising its Idea.
 
 Claim Review distinguishes evidence for trying a candidate from evidence for establishing a mechanism.
 An uncertain explanation does not lower the verdict if the observations still justify the proposed
-trial. Excluding high-upside paths, generalizing outside measured workloads, or declaring a Direction
+trial. Excluding high-upside paths, generalizing outside measured workloads, or declaring a Idea
 exhausted requires stronger evidence. Partial receipts retain `evidence_eligible=false` for the full
 claim but permit trials using `scope_safe_interpretation`; they do not demand resubmission. The advisory
 `scientific_next_check` may state that no additional check is needed. Perform a check or revise only

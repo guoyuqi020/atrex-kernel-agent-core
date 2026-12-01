@@ -23,7 +23,7 @@ The Agent ToolHost owns scoped transport; Workflow handlers supply request polic
 
 Campaign records live under `<campaign-workspace>/measurements/`.
 
-`reviews/<submission-id|direction-id|experiment-id>/` stores independent Review
+`reviews/<submission-id|idea-id|experiment-id>/` stores independent Review
 state in this same private store. `home/` retains native CLI resume files and
 `workspace/` is the stable reviewer project path. Each `vN/` contains `result.json`,
 `conversation.jsonl`, `token-usage.json`, and all attempt captures. These files are
@@ -141,7 +141,7 @@ come from eligible full Evaluations of accepted submissions, not a measured comp
 Research navigation lives in `research-library/index.md`, linked once from `PROGRESS.md` when
 enabled. The progress page does not duplicate Idea lists, focus or queues, or prescribe next actions.
 
-In pooled search, each lineage sees its local Records, Records cited by the Direction/Experiment
+In pooled search, each lineage sees its local Records, Records cited by the Idea/Experiment
 revisions currently visible to that lineage, and passing standard full Evaluates. Accepted submissions
 and selected winners therefore expose their complete Evaluate evidence automatically. There is no
 Agent operation for publishing arbitrary local Records; all trajectories read the same Campaign
@@ -247,7 +247,7 @@ must be explicit, and its ordinary evaluation support does not imply Light ABBA 
 
 Runtime requests have independent identities and execution deadlines; a pending Gateway
 call or Claim Review does not hold a Session-wide lock. Research operations use isolated
-validation snapshots. Revisions of the same Direction, Experiment, or Submission serialize
+validation snapshots. Revisions of the same Idea, Experiment, or Submission serialize
 until the preceding request completes (or the caller cancels); they do not inherit the
 60-second dispatch queue limit. Publication holds only a short projection lock. Wiki keeps
 its separate configured concurrency budget and explicitly mounts the selected Python/CLI

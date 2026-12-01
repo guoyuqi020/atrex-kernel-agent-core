@@ -26,7 +26,7 @@ GOAL_AFTER_EPISODES = 50
 
 def _session_terminal_status(result: Any) -> str:
     failure_kind = getattr(result, "terminal_failure_kind", None)
-    if failure_kind == "dependency_policy_violation":
+    if failure_kind in {"dependency_policy_violation", "output_limit_no_progress"}:
         return "blocked"
     if failure_kind == "episode_budget_exhausted":
         return "episode_budget_exhausted"
@@ -146,10 +146,10 @@ class LongHorizonCampaign:
             )
             comparison_base_commit = measurement_context["baseline_kernel_id"]
         research_modules = set(self.base_campaign.research_modules)
-        if research_modules == {"directions", "experiments"}:
+        if research_modules == {"ideas", "experiments"}:
             module_fragment, handoff_fragment = "episode_research.md", "runtime_submit.md"
-        elif research_modules == {"directions"}:
-            module_fragment, handoff_fragment = "episode_directions.md", "runtime_submit.md"
+        elif research_modules == {"ideas"}:
+            module_fragment, handoff_fragment = "episode_ideas.md", "runtime_submit.md"
         elif research_modules == {"experiments"}:
             module_fragment, handoff_fragment = "episode_experiments.md", "runtime_submit.md"
         else:
@@ -169,10 +169,10 @@ class LongHorizonCampaign:
             role = ""
             if coordinate.get("role_specialization", False):
                 trajectory_two_role = (
-                    "T2 role: continue the highest-priority Direction marked as a major redesign "
+                    "T2 role: continue the highest-priority Idea marked as a major redesign "
                     "until its stop condition, blocker, or completion; then select the next "
                     "high-value major redesign."
-                    if "directions" in research_modules
+                    if "ideas" in research_modules
                     else "T2 role: continue the highest-value major redesign until its stop "
                     "condition, blocker, or completion; then select the next high-value redesign."
                 )
@@ -189,8 +189,8 @@ class LongHorizonCampaign:
                 f"{coordinate['epoch']}, Episode {coordinate['episode']}. This persistent island "
                 "keeps its working tree, Git history, "
                 + (
-                    "lineage best, active Directions and major-redesign WIP across Epochs. "
-                    if "directions" in research_modules
+                    "lineage best, active Ideas and major-redesign WIP across Epochs. "
+                    if "ideas" in research_modules
                     else "lineage best and unfinished optimization WIP across Epochs. "
                 )
                 + "The Runtime updates accepted-submission winner metadata and imports peer Git refs "
@@ -207,6 +207,8 @@ class LongHorizonCampaign:
         for marker, name in fragments.items():
             text = (PROMPTS_DIR / name).read_text(encoding="utf-8").strip() if name else ""
             template = template.replace("{{" + marker + "}}", text)
+        from aka.resources.runtime_measurement import measurement_prompt
+
         return _render(
             template,
             {
@@ -223,6 +225,7 @@ class LongHorizonCampaign:
                 "DSL_CONTEXT": self.base_campaign.dsl_context,
                 "NOTES": self.base_campaign.notes,
                 "PLUGINS": directives["plugins"],
+                "MEASUREMENT_GUIDANCE": measurement_prompt(self.base_campaign.request.runtime.agate_tools),
                 "REFERENCE_KNOWLEDGE": getattr(
                     self.base_campaign, "reference_knowledge_prompt", lambda: ""
                 )(),
@@ -266,7 +269,9 @@ class LongHorizonCampaign:
         nominate a candidate or create a second Supervisor Kernel identity.
         """
         episode = segment.episode
-        state.episodes = max(state.episodes, episode)
+        output_stalled = status == "blocked" and "output_limit_no_progress" in violation
+        if not output_stalled:
+            state.episodes = max(state.episodes, episode)
         candidate_commit = git_text(
             agent_workspace, "rev-parse", "HEAD", check=False
         )
@@ -307,7 +312,8 @@ class LongHorizonCampaign:
                 self.base_campaign, "agent_cli", "claude"
             )
         store.save_state(state)
-        store.clear_active()
+        if not output_stalled:
+            store.clear_active()
         print(
             f"[long-horizon] episode={episode} status={status} "
             f"tokens={max(0, int(tokens))} agent_head={candidate_commit or '-'}",
@@ -554,6 +560,9 @@ class LongHorizonCampaign:
                     result.dependency_policy_recoveries
                 ),
             )
+
+            if result.terminal_failure_kind == "output_limit_no_progress":
+                raise RuntimeError(result.completion_diagnosis)
 
         print(
             f"[long-horizon] STOP {reason}; episodes={state.episodes} "

@@ -29,12 +29,12 @@ SCHEMA_VERSION = 1
 MAX_EVENTS_BYTES = 64 * 1024 * 1024
 MAX_EVENT_SEGMENT_BYTES = 8 * 1024 * 1024
 MAX_EVENT_SEGMENTS = 4096
-MAX_BOARD_DIRECTIONS = 12
+MAX_BOARD_IDEAS = 12
 MAX_BOARD_EXPERIMENTS = 8
-RUNNABLE_STATUSES = {"proposed", "in_progress"}
-PAUSED_STATUSES = {"deferred", "blocked"}
+RUNNABLE_STATUSES = {"open"}
+PAUSED_STATUSES = {"paused"}
 OPEN_STATUSES = RUNNABLE_STATUSES | PAUSED_STATUSES
-CLOSED_STATUSES = {"completed", "abandoned"}
+CLOSED_STATUSES = {"closed"}
 
 
 def _now() -> str:
@@ -59,7 +59,7 @@ def _empty() -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "sequence": 0,
-        "directions": {},
+        "ideas": {},
         "experiments": {},
         "queue": [],
         "shared_queue": [],
@@ -76,28 +76,28 @@ def _lineage_key(origin: Mapping[str, object] | None) -> str:
 
 def _remove_retired_plan_progress(state: Mapping[str, object]) -> None:
     """Remove retired Runtime-owned fields from historical snapshots/events."""
-    directions = state.get("directions")
-    if isinstance(directions, Mapping):
-        for direction in directions.values():
-            if isinstance(direction, dict):
-                if "owner_lineage" not in direction and isinstance(
-                    direction.get("proposed_by"), str
+    ideas = state.get("ideas")
+    if isinstance(ideas, Mapping):
+        for idea in ideas.values():
+            if isinstance(idea, dict):
+                if "owner_lineage" not in idea and isinstance(
+                    idea.get("proposed_by"), str
                 ):
-                    direction["owner_lineage"] = direction["proposed_by"]
-                direction.pop("proposed_by", None)
-                direction.pop("completed_plan_steps", None)
-                direction.pop("next_step", None)
-                if "objective" not in direction and isinstance(
-                    direction.get("hypothesis"), str
+                    idea["owner_lineage"] = idea["proposed_by"]
+                idea.pop("proposed_by", None)
+                idea.pop("completed_plan_steps", None)
+                idea.pop("next_step", None)
+                if "objective" not in idea and isinstance(
+                    idea.get("hypothesis"), str
                 ):
-                    direction["objective"] = direction["hypothesis"]
-                direction.pop("hypothesis", None)
-                direction.pop("hypothesis_status", None)
+                    idea["objective"] = idea["hypothesis"]
+                idea.pop("hypothesis", None)
+                idea.pop("hypothesis_status", None)
                 quality = canonical_review_quality(
-                    direction.get("claim_review_quality", direction.get("review_quality"))
+                    idea.get("claim_review_quality", idea.get("review_quality"))
                 )
                 if quality is not None:
-                    direction["claim_review_quality"] = quality
+                    idea["claim_review_quality"] = quality
     experiments = state.get("experiments")
     if isinstance(experiments, Mapping):
         for experiment in experiments.values():
@@ -130,21 +130,21 @@ def _apply(state: dict[str, Any], event: Mapping[str, object]) -> None:
     payload = dict(payload) if isinstance(payload, Mapping) else {}
     origin = event.get("origin")
     origin = dict(origin) if isinstance(origin, Mapping) else {}
-    if kind == "direction.observed":
-        direction = payload.get("direction")
-        if not isinstance(direction, Mapping):
-            raise ValueError("direction.observed requires a direction object")
-        item = deepcopy(dict(direction))
+    if kind == "idea.observed":
+        idea = payload.get("idea")
+        if not isinstance(idea, Mapping):
+            raise ValueError("idea.observed requires a idea object")
+        item = deepcopy(dict(idea))
         item.pop("completed_plan_steps", None)
         item.pop("next_step", None)
         if "objective" not in item and isinstance(item.get("hypothesis"), str):
             item["objective"] = item["hypothesis"]
         item.pop("hypothesis", None)
         item.pop("hypothesis_status", None)
-        direction_id = item.get("direction_id")
-        if not isinstance(direction_id, str) or not direction_id:
-            raise ValueError("observed Direction has no ID")
-        previous = state["directions"].get(direction_id, {})
+        idea_id = item.get("idea_id")
+        if not isinstance(idea_id, str) or not idea_id:
+            raise ValueError("observed Idea has no ID")
+        previous = state["ideas"].get(idea_id, {})
         previous_revision = previous.get("revision", 0)
         item_revision = item.get("revision", 0)
         if (
@@ -153,9 +153,9 @@ def _apply(state: dict[str, Any], event: Mapping[str, object]) -> None:
             or type(item_revision) is not int
             or item_revision < 0
         ):
-            raise ValueError("Direction revision is invalid")
+            raise ValueError("Idea revision is invalid")
         if item_revision < previous_revision:
-            raise ValueError("Direction revision regressed")
+            raise ValueError("Idea revision regressed")
         item.setdefault("access", previous.get("access", "local_writable"))
         owner_lineage = (
             item.get("owner_lineage")
@@ -168,88 +168,88 @@ def _apply(state: dict[str, Any], event: Mapping[str, object]) -> None:
         item["owner_lineage"] = owner_lineage
         item.pop("proposed_by", None)
         previous_owner = previous.get("owner")
-        if item.get("status") == "in_progress" and not item.get("owner") and previous_owner:
+        if item.get("status") == "open" and not item.get("owner") and previous_owner:
             item["owner"] = previous_owner
         item["origin"] = _origin(item.get("origin") if isinstance(item.get("origin"), Mapping) else origin)
-        state["directions"][direction_id] = item
+        state["ideas"][idea_id] = item
         if item.get("status") in OPEN_STATUSES:
             if item.get("access") == "peer_read_only":
-                if direction_id in state["queue"]:
-                    state["queue"].remove(direction_id)
-            elif direction_id not in state["queue"]:
-                state["queue"].append(direction_id)
+                if idea_id in state["queue"]:
+                    state["queue"].remove(idea_id)
+            elif idea_id not in state["queue"]:
+                state["queue"].append(idea_id)
         if item.get("status") in CLOSED_STATUSES:
-            if direction_id in state["queue"]:
-                state["queue"].remove(direction_id)
-            if direction_id in state["shared_queue"]:
-                state["shared_queue"].remove(direction_id)
+            if idea_id in state["queue"]:
+                state["queue"].remove(idea_id)
+            if idea_id in state["shared_queue"]:
+                state["shared_queue"].remove(idea_id)
         owner = item.get("owner") or previous_owner
         if isinstance(owner, str) and owner:
             active_ids = [
                 candidate_id
                 for candidate_id in state["queue"]
-                if state["directions"].get(candidate_id, {}).get("status") == "in_progress"
-                and state["directions"].get(candidate_id, {}).get("owner") == owner
+                if state["ideas"].get(candidate_id, {}).get("status") == "open"
+                and state["ideas"].get(candidate_id, {}).get("owner") == owner
             ]
             lineage = state["lineages"].setdefault(owner, {})
-            lineage["active_direction_ids"] = active_ids
+            lineage["active_idea_ids"] = active_ids
             # Retain the singular key for old snapshots and consumers that display one focus.
-            lineage["active_direction_id"] = active_ids[0] if active_ids else None
-            if lineage.get("focus_direction_id") not in active_ids:
-                lineage["focus_direction_id"] = active_ids[0] if active_ids else None
-    elif kind == "direction.progressed":
-        # Historical compatibility only. Direction plans are Agent-owned:
+            lineage["active_idea_id"] = active_ids[0] if active_ids else None
+            if lineage.get("focus_idea_id") not in active_ids:
+                lineage["focus_idea_id"] = active_ids[0] if active_ids else None
+    elif kind == "idea.progressed":
+        # Historical compatibility only. Idea plans are Agent-owned:
         # Runtime does not track completed steps or derive the next action.
         pass
-    elif kind == "direction.reordered":
-        direction_id = payload.get("direction_id")
-        if direction_id not in state["queue"]:
-            raise ValueError("Only an open queued Direction can be reordered")
-        before = payload.get("before_direction_id")
-        after = payload.get("after_direction_id")
+    elif kind == "idea.reordered":
+        idea_id = payload.get("idea_id")
+        if idea_id not in state["queue"]:
+            raise ValueError("Only an open queued Idea can be reordered")
+        before = payload.get("before_idea_id")
+        after = payload.get("after_idea_id")
         if before is not None and after is not None:
-            raise ValueError("Direction reorder accepts before or after, not both")
-        queue = [item for item in state["queue"] if item != direction_id]
+            raise ValueError("Idea reorder accepts before or after, not both")
+        queue = [item for item in state["queue"] if item != idea_id]
         anchor = before if before is not None else after
         if anchor is None:
-            queue.append(direction_id)
+            queue.append(idea_id)
         else:
             if anchor not in queue:
-                raise ValueError("Direction reorder anchor is outside the open queue")
+                raise ValueError("Idea reorder anchor is outside the open queue")
             offset = queue.index(anchor) + (1 if after is not None else 0)
-            queue.insert(offset, direction_id)
+            queue.insert(offset, idea_id)
         state["queue"] = queue
-    elif kind == "direction.focused":
-        direction_id = payload.get("direction_id")
-        direction = state["directions"].get(direction_id)
+    elif kind == "idea.focused":
+        idea_id = payload.get("idea_id")
+        idea = state["ideas"].get(idea_id)
         if (
-            not isinstance(direction, Mapping)
-            or direction.get("access") != "local_writable"
-            or direction.get("status") != "in_progress"
+            not isinstance(idea, Mapping)
+            or idea.get("access") != "local_writable"
+            or idea.get("status") != "open"
         ):
-            raise ValueError("Only a local in-progress Direction can be focused")
-        owner = direction.get("owner") or _lineage_key(origin)
+            raise ValueError("Only a local in-progress Idea can be focused")
+        owner = idea.get("owner") or _lineage_key(origin)
         lineage = state["lineages"].setdefault(owner, {})
-        lineage["focus_direction_id"] = direction_id
+        lineage["focus_idea_id"] = idea_id
     elif kind in {"queue.synchronized", "shared_queue.synchronized"}:
-        requested = payload.get("direction_ids")
+        requested = payload.get("idea_ids")
         if not isinstance(requested, list) or len(set(requested)) != len(requested):
-            raise ValueError("Shared Direction queue must contain unique IDs")
-        unknown = [item for item in requested if item not in state["directions"]]
+            raise ValueError("Shared Idea queue must contain unique IDs")
+        unknown = [item for item in requested if item not in state["ideas"]]
         if unknown:
-            raise ValueError("Shared Direction queue references an unknown Direction")
+            raise ValueError("Shared Idea queue references an unknown Idea")
         open_ids = [
             item for item in requested
-            if state["directions"][item].get("status") in OPEN_STATUSES
-            and state["directions"][item].get("access") == "peer_read_only"
+            if state["ideas"][item].get("status") in OPEN_STATUSES
+            and state["ideas"][item].get("access") == "peer_read_only"
         ]
-        for direction_id, direction in state["directions"].items():
+        for idea_id, idea in state["ideas"].items():
             if (
-                direction_id not in open_ids
-                and direction.get("status") in OPEN_STATUSES
-                and direction.get("access") == "peer_read_only"
+                idea_id not in open_ids
+                and idea.get("status") in OPEN_STATUSES
+                and idea.get("access") == "peer_read_only"
             ):
-                open_ids.append(direction_id)
+                open_ids.append(idea_id)
         state["shared_queue"] = open_ids
     elif kind == "experiment.observed":
         experiment = payload.get("experiment")
@@ -304,7 +304,7 @@ def _apply(state: dict[str, Any], event: Mapping[str, object]) -> None:
         current = state["lineages"].setdefault(lineage, {})
         for key in (
             "working_kernel_id", "wip_checkpoint", "last_correct_kernel_id",
-            "active_direction_id", "active_direction_ids", "session_id",
+            "active_idea_id", "active_idea_ids", "session_id",
             "gateway_record_ids",
         ):
             if key in payload:
@@ -647,20 +647,20 @@ class ResearchStore:
             self._write_snapshot(state, active_size)
             return deepcopy(state)
 
-    def observe_direction(
-        self, direction: Mapping[str, object], *, origin: Mapping[str, object] | None = None
+    def observe_idea(
+        self, idea: Mapping[str, object], *, origin: Mapping[str, object] | None = None
     ) -> dict[str, Any]:
-        direction_id = direction.get("direction_id")
-        if not isinstance(direction_id, str):
-            raise ValueError("Direction has no ID")
+        idea_id = idea.get("idea_id")
+        if not isinstance(idea_id, str):
+            raise ValueError("Idea has no ID")
         return self.append(
-            "direction.observed",
-            {"direction": direction},
+            "idea.observed",
+            {"idea": idea},
             origin=origin,
-            # Direction state is mutable: the same in-progress projection may
+            # Idea state is mutable: the same in-progress projection may
             # legitimately recur after a defer/reopen cycle.  Deduplicate only
             # against the current projection, never against historical events.
-            skip_if_projection_unchanged="directions",
+            skip_if_projection_unchanged="ideas",
         )
 
     def observe_experiment(
@@ -678,21 +678,21 @@ class ResearchStore:
 
     def prioritize(
         self,
-        direction_id: str,
+        idea_id: str,
         *,
-        before_direction_id: str | None = None,
-        after_direction_id: str | None = None,
+        before_idea_id: str | None = None,
+        after_idea_id: str | None = None,
         reason: str,
         origin: Mapping[str, object] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("Direction reorder requires a non-empty reason")
+            raise ValueError("Idea reorder requires a non-empty reason")
         return self.append(
-            "direction.reordered",
+            "idea.reordered",
             {
-                "direction_id": direction_id,
-                "before_direction_id": before_direction_id,
-                "after_direction_id": after_direction_id,
+                "idea_id": idea_id,
+                "before_idea_id": before_idea_id,
+                "after_idea_id": after_idea_id,
                 "reason": reason.strip(),
             },
             origin=origin,
@@ -710,26 +710,26 @@ class ResearchStore:
 
     def synchronize_shared_queue(
         self,
-        direction_ids: list[str],
+        idea_ids: list[str],
         *,
         origin: Mapping[str, object] | None = None,
     ) -> dict[str, Any]:
         return self.append(
             "shared_queue.synchronized",
-            {"direction_ids": direction_ids},
+            {"idea_ids": idea_ids},
             origin=origin,
             skip_if_projection_unchanged="shared_queue",
         )
 
-    def focus_direction(
+    def focus_idea(
         self,
-        direction_id: str,
+        idea_id: str,
         *,
         origin: Mapping[str, object] | None = None,
     ) -> dict[str, Any]:
         return self.append(
-            "direction.focused",
-            {"direction_id": direction_id},
+            "idea.focused",
+            {"idea_id": idea_id},
             origin=origin,
         )
 
@@ -744,16 +744,16 @@ class ResearchStore:
         current_state = state.get("lineages", {}).get(current_lineage, {})
         active_ids = {
             value
-            for value in current_state.get("active_direction_ids", [])
+            for value in current_state.get("active_idea_ids", [])
             if isinstance(value, str)
         }
 
         def projected_queue(
-            direction_ids, *, rank_field, access, statuses, pinned=frozenset()
+            idea_ids, *, rank_field, access, statuses, pinned=frozenset()
         ):
             candidates = []
-            for rank, direction_id in enumerate(direction_ids, 1):
-                item = state["directions"].get(direction_id)
+            for rank, idea_id in enumerate(idea_ids, 1):
+                item = state["ideas"].get(idea_id)
                 if not isinstance(item, dict) or item.get("access") != access:
                     continue
                 owner = item.get("owner")
@@ -762,14 +762,15 @@ class ResearchStore:
                     continue
                 candidates.append({
                     rank_field: rank,
-                    "direction_id": direction_id,
+                    "idea_id": idea_id,
                     "name": item.get("name"),
+                    "content": item.get("content"),
                     "change_scope": item.get("change_scope", "incremental"),
                     "owner_lineage": item.get("owner_lineage"),
                     "access": item.get("access"),
                     "status": (
-                        f"in_progress({owner})"
-                        if status == "in_progress" and owner else status
+                        f"open({owner})"
+                        if status == "open" and owner else status
                     ),
                     "objective": item.get("objective"),
                     "applicability": item.get("applicability"),
@@ -780,13 +781,13 @@ class ResearchStore:
                         item.get("claim_review_quality", item.get("review_quality"))
                     ),
                 })
-            rows = candidates[:MAX_BOARD_DIRECTIONS]
-            visible_ids = {item.get("direction_id") for item in rows}
+            rows = candidates[:MAX_BOARD_IDEAS]
+            visible_ids = {item.get("idea_id") for item in rows}
             rows.extend(
                 item
                 for item in candidates
-                if item.get("direction_id") in pinned
-                and item.get("direction_id") not in visible_ids
+                if item.get("idea_id") in pinned
+                and item.get("idea_id") not in visible_ids
             )
             rows.sort(key=lambda item: item.get(rank_field, 1 << 30))
             return rows, len(candidates)
@@ -816,7 +817,7 @@ class ResearchStore:
             {
                 key: item.get(key)
                 for key in (
-                    "experiment_id", "direction_id", "name", "owner_lineage", "access",
+                    "experiment_id", "idea_id", "name", "owner_lineage", "access",
                     "implementation", "expectations", "interpretation", "next_step",
                 )
                 if item.get(key) is not None
@@ -827,15 +828,15 @@ class ResearchStore:
             {
                 key: item.get(key)
                 for key in (
-                    "direction_id", "name", "owner_lineage", "access", "status", "objective",
+                    "idea_id", "name", "owner_lineage", "access", "status", "objective",
                     "applicability", "expected_benefit", "analysis", "reopen_condition",
                 )
                 if item.get(key) is not None
             }
-            for item in state["directions"].values()
+            for item in state["ideas"].values()
             if item.get("status") in CLOSED_STATUSES
         ]
-        closed = all_closed[-MAX_BOARD_DIRECTIONS:]
+        closed = all_closed[-MAX_BOARD_IDEAS:]
         promotions = state["promotions"]
         incumbent = next(
             (
@@ -878,13 +879,13 @@ class ResearchStore:
             "pareto_frontier": frontier,
             "open_queue": queue,
             "open_queue_total": queue_total,
-            "paused_directions": paused,
-            "paused_directions_total": paused_total,
-            "shared_direction_pool": shared_queue,
-            "shared_direction_pool_total": shared_queue_total,
-            "shared_paused_directions": shared_paused,
-            "shared_paused_directions_total": shared_paused_total,
+            "paused_ideas": paused,
+            "paused_ideas_total": paused_total,
+            "shared_idea_pool": shared_queue,
+            "shared_idea_pool_total": shared_queue_total,
+            "shared_paused_ideas": shared_paused,
+            "shared_paused_ideas_total": shared_paused_total,
             "recent_experiments": recent,
-            "closed_directions": closed,
-            "closed_directions_total": len(all_closed),
+            "closed_ideas": closed,
+            "closed_ideas_total": len(all_closed),
         }

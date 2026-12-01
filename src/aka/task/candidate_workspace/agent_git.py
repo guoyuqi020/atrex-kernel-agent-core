@@ -18,7 +18,7 @@ from typing import Any
 
 IGNORED = (
     "scratch/", "tools/", "skills/", "input/", "eval/", "profiles/",
-    "plans/", "directions/", "experiments/", "records/", "research-library/", "reference/",
+    "plans/", "ideas/", "experiments/", "records/", "research-library/", "reference/",
     "reference-projects/", "references/", "gpu-wiki/", "atrex-bench/",
     ".atrex_*/", ".orchestrator_mode.json", ".orchestrator_state.json",
     ".claude/", ".qoder/", ".agents/",

@@ -18,8 +18,8 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_FILE_BYTES = MAX_REQUEST_BYTES - 4 * 1024
 WIKI_KINDS = {"wiki-query": "query_nl", "wiki-search": "query_wiki", "wiki-hardware": "query_hardware"}
 REQUEST_KINDS = {
-    "update-direction": "direction_update",
-    "prioritize-direction": "direction_prioritize",
+    "record-idea": "idea_update",
+    "prioritize-idea": "idea_prioritize",
     "record-experiment": "experiment_record",
     "submit-kernel": "kernel_submit",
 }
@@ -38,33 +38,89 @@ class _ClientParser(argparse.ArgumentParser):
     def error(self, message):
         client_error("invalid_request", message,
                      "Correct the CLI arguments or JSON request file and retry; no request was sent. "
-                     "Use --kind OPERATION --help and .agents/skills/runtime-records/references/journal.md.",
+                     "Use --kind OPERATION --help and the installed Skill for that operation.",
                      repairable=True)
         raise SystemExit(2)
 
 
 def journal_request(kind: str, argv: list[str]) -> dict:
-    parser = _ClientParser(allow_abbrev=False, description="Runtime research and submission mutations; request schemas: .agents/skills/runtime-records/references/journal.md")
+    parser = _ClientParser(allow_abbrev=False, description="Runtime research and submission mutations; use the installed Research or submit-kernel Skill for examples")
     parser.add_argument("--kind", choices=[kind], required=True)
-    parser.add_argument(
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
         "--request-file",
-        required=True,
         help=(
             f"JSON object; at most {MAX_REQUEST_FILE_BYTES} bytes "
             "(2 MiB minus 4 KiB envelope reserve)"
         ),
     )
+    if kind in {"record-idea", "record-experiment"}:
+        inputs.add_argument("--document", help="Editable Markdown file; publishes an immutable version")
+        parser.add_argument("--id", help=("Existing Experiment ID for a correction or association update; omit for a new trial"
+                                             if kind == "record-experiment" else "Your existing Idea ID; omit to create"))
+        parser.add_argument("--name", help="Title; new: first heading or filename; revision: preserve unless explicitly set")
+        parser.add_argument("--gateway-record-id", action="append", default=None)
+        if kind == "record-idea":
+            inputs.add_argument("--directory", help="Idea document directory: proposal.md required; spec.md/design.md/tasks.md optional")
+            parser.add_argument("--base-revision", type=int, help="Version edited; reject if the Idea has changed")
+            parser.add_argument("--status", choices=("open", "paused", "closed"))
+        else:
+            parser.add_argument("--idea-id", help="Visible Idea ID; use none to detach")
     args = parser.parse_args(argv)
     try:
-        with Path(args.request_file).open("rb") as source:
-            raw = source.read(MAX_REQUEST_FILE_BYTES + 1)
+        document = getattr(args, "document", None)
+        directory = getattr(args, "directory", None)
+        documents = None
+        if directory:
+            root = Path(directory)
+            documents = {}
+            for name in ("proposal.md", "spec.md", "design.md", "tasks.md"):
+                file = root / name
+                if file.is_symlink():
+                    raise ValueError("Idea documents must be regular files, not symlinks")
+                if file.exists():
+                    if not file.is_file():
+                        raise ValueError("Idea documents must be regular files")
+                    with file.open("rb") as source:
+                        data = source.read(MAX_REQUEST_FILE_BYTES + 1)
+                    if len(data) > MAX_REQUEST_FILE_BYTES:
+                        raise ValueError("Idea document exceeds request size limit")
+                    documents[name] = data.decode("utf-8")
+            if "proposal.md" not in documents:
+                raise ValueError("Idea directory requires proposal.md")
+            raw = json.dumps(documents).encode()
+        else:
+            with Path(document or args.request_file).open("rb") as source:
+                raw = source.read(MAX_REQUEST_FILE_BYTES + 1)
         if len(raw) > MAX_REQUEST_FILE_BYTES:
             raise ValueError(
                 f"request file exceeds {MAX_REQUEST_FILE_BYTES} bytes "
                 "(2 MiB minus 4 KiB reserved for the request envelope). "
                 "Shorten request text or lists before retrying; no request was sent"
             )
-        value = json.loads(raw)
+        if document or directory:
+            content = documents["proposal.md"] if directory else raw.decode("utf-8")
+            value = {"documents": documents} if directory else {"content": content}
+            # A revision may use any scratch filename. Preserve its stored title
+            # unless explicitly renamed instead of inferring it from that path.
+            if args.name or not args.id:
+                value["name"] = args.name or next(
+                    (line.lstrip("# ").strip() for line in content.splitlines()
+                     if line.startswith("# ")), Path(document or directory).stem)
+            if getattr(args, "base_revision", None) is not None:
+                value["base_revision"] = args.base_revision
+            if args.id:
+                value["idea_id" if kind == "record-idea" else "experiment_id"] = args.id
+            if args.gateway_record_id is not None:
+                value["gateway_record_ids"] = args.gateway_record_id
+            if getattr(args, "status", None):
+                value["status"] = args.status
+            if getattr(args, "idea_id", None):
+                value["idea_id"] = None if args.idea_id == "none" else args.idea_id
+        else:
+            if any(getattr(args, field, None) for field in ("id", "name", "gateway_record_id", "status", "idea_id", "base_revision")):
+                raise ValueError("Document metadata flags require --document or --directory; put JSON fields in --request-file")
+            value = json.loads(raw)
         if not isinstance(value, dict):
             raise ValueError("request file must contain one JSON object")
     except (OSError, ValueError) as error:
@@ -152,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     if args in (["--help"], ["-h"]):
         print("Enabled Runtime tools: " + ", ".join(kinds))
         print("Use --kind OPERATION --help for enabled tool options. "
-              "Research and submit-kernel use --request-file; read the runtime-records Skill for JSON fields.")
+              "Research accepts --document Markdown, Idea --directory, or --request-file JSON; submit-kernel uses --request-file.")
         print("Evaluate/Command optionally accept --predictions JSON before --: "
               "a JSON array of {scope, prediction}, frozen before new execution.")
         return 0

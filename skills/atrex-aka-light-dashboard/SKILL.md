@@ -48,7 +48,7 @@ winner calculations by scraping logs, sessions or `PROGRESS.md`.
 
 | Dashboard content | Observability source |
 |---|---|
-| Lineage activity, Direction/Experiment state, main/review token usage | `light_lineage_status.py` |
+| Lineage activity, Idea/Experiment state, main/review token usage | `light_lineage_status.py` |
 | Passing full Evaluates, submission revisions, commit IDs, latency and token checkpoints | `light_kernel_history.py` |
 | Best accepted submissions overall and per Shape | `light_kernel_best.py` |
 | Logical Runtime calls, result states and elapsed time | `light_runtime_calls.py` |

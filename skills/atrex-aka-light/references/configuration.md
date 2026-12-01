@@ -43,7 +43,7 @@ are rejected at launch. The selection persists in WorkflowLaunch and applies to 
 
 Agent help and Prompt identify the enabled kinds. Runtime rejects disabled kinds before staging
 or submitting a remote job. ABBA remains part of `evaluate`; internal evaluation implementation
-and Supervisor-owned checks are unaffected. Wiki, Direction/Experiment, and `submit-kernel`
+and Supervisor-owned checks are unaffected. Wiki, Idea/Experiment, and `submit-kernel`
 retain their independent enablement. Agent-side inspection uses `python3 tools/sandbox.py --help`.
 
 ## Measurement defaults
@@ -75,7 +75,7 @@ Research and pooled search belong to `workflow`:
 {
   "api_version": 1,
   "patches": [{"id": "workflow", "config": {
-    "tool_modules": ["directions", "experiments"],
+    "tool_modules": ["ideas", "experiments"],
     "search": {
       "epochs": 5,
       "trajectories": 3,
@@ -150,7 +150,7 @@ source contract or permission to retrofit it.
 
 ## Independent Claim Review switch
 
-Workflow `claim_review` defaults to `false`: Direction/Experiment recording, revision,
+Workflow `claim_review` defaults to `false`: Idea/Experiment recording, revision,
 attachments and sharing remain enabled without invoking their Reviewer. Explicitly set
 `claim_review: true` to enable independent Claim Review. For example, the default behavior is:
 
@@ -158,7 +158,7 @@ attachments and sharing remain enabled without invoking their Reviewer. Explicit
 {
   "api_version": 1,
   "patches": [{"id": "workflow", "config": {
-    "tool_modules": ["directions", "experiments"],
+    "tool_modules": ["ideas", "experiments"],
     "claim_review": false
   }}]
 }

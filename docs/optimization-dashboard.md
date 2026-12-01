@@ -1,7 +1,7 @@
 # AKA Light read-only dashboard
 
 The dashboard reads the same Campaign snapshots as the eight supported observability commands.
-It shows lineage activity, Direction/Experiment state, tokens, passing full Evaluates, submission
+It shows lineage activity, Idea/Experiment state, tokens, passing full Evaluates, submission
 reviews, accepted winners, Runtime calls, Agate attempts, and Gateway evidence. It does not launch
 jobs, submit Kernels, retry, cancel, or change Campaign state.
 

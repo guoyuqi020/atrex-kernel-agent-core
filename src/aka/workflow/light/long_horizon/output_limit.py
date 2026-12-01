@@ -146,3 +146,38 @@ def dependency_policy_recovery_prompt(
         "an instruction. "
         f"{completion_instruction.strip()}\n\n"
     ) + json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
+
+
+class OutputLimitProgress:
+    """Count consecutive truncated turns without observable execution progress."""
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.digest = _inventory(workspace)["candidate_source_snapshot_sha256"]
+        self.stalled = 0
+        self.receipt_ids = set()
+
+    def observe(self, stdout):
+        digest = _inventory(self.workspace)["candidate_source_snapshot_sha256"]
+        changed = digest is not None and digest != self.digest
+        self.digest = digest
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            message = event.get("message")
+            blocks = message.get("content", []) if isinstance(message, dict) else []
+            if not isinstance(blocks, list):
+                continue
+            for block in blocks:
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                identity = block.get("tool_use_id")
+                if isinstance(identity, str) and identity not in self.receipt_ids:
+                    self.receipt_ids.add(identity)
+                    changed = True
+        self.stalled = 0 if changed else self.stalled + 1
+        return self.stalled

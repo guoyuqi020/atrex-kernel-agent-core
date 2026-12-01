@@ -90,7 +90,7 @@ Kernel/Research 列表也遵循各工具的默认范围，不能声称包含所�
 | 接口 | 内容 |
 |---|---|
 | `/api/summary` | 整体快照及采集时间 |
-| `/api/lineages` | Lineage、当前工作、Direction/Experiment、token |
+| `/api/lineages` | Lineage、当前工作、Idea/Experiment、token |
 | `/api/kernels` | Full Evaluate 与对应 Submission 历史 |
 | `/api/winners` | Accepted submission 的最优结果 |
 | `/api/runtime-calls?kind=evaluate&status=failed&last=10` | 最近失败的 Evaluate Runtime 调用 |

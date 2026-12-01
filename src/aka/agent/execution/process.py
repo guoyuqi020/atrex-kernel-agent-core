@@ -12,11 +12,30 @@ from typing import Protocol
 
 DEPENDENCY_GUARD_POLL_SECONDS = 0.25
 AGENT_HEARTBEAT_SECONDS = 60
+OUTPUT_LIMIT_CLOSE_GRACE_SECONDS = 5
+OUTPUT_LIMIT_TERM_GRACE_SECONDS = 5
 OUTPUT_LIMIT_EXIT_STATUS = 91
 OUTPUT_LIMIT_INTERRUPT_MARKER = (
     "[orchestrator] Claude max_output_tokens observed; "
     "terminated CLI wrapper for same-session recovery"
 )
+
+
+def close_truncated_process(communicate, send_signal, kill):
+    """Allow a truncated provider response to close before escalating signals."""
+    try:
+        stdout, stderr = communicate(timeout=OUTPUT_LIMIT_CLOSE_GRACE_SECONDS)
+        return stdout, stderr, "normal_exit"
+    except subprocess.TimeoutExpired:
+        send_signal(signal.SIGTERM)
+    try:
+        stdout, stderr = communicate(timeout=OUTPUT_LIMIT_TERM_GRACE_SECONDS)
+        return stdout, stderr, "sigterm"
+    except subprocess.TimeoutExpired:
+        kill()
+        send_signal(signal.SIGKILL)
+        stdout, stderr = communicate()
+        return stdout, stderr, "sigkill"
 
 
 class ProcessRunner(Protocol):
@@ -226,15 +245,22 @@ def run_bounded(
             control.poll()
             if capture is not None and capture.output_limit_detected.is_set():
                 output_limit_detected = True
-                control.kill()
-                signal_process_groups(group_snapshot(), signal.SIGKILL)
-                stdout, stderr = communicate()
+                stdout, stderr, shutdown = close_truncated_process(
+                    communicate, lambda sig: signal_process_groups(group_snapshot(), sig),
+                    control.kill,
+                )
+                capture.context["termination"] = {
+                    "reason": "output_limit", "shutdown": shutdown,
+                }
                 break
             remaining = control.clock.remaining(timeout)
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(command, timeout)
             try:
                 stdout, stderr = communicate(timeout=min(.1, remaining))
+                if capture is not None and capture.output_limit_detected.is_set():
+                    output_limit_detected = True
+                    capture.context["termination"] = {"reason": "output_limit", "shutdown": "normal_exit"}
                 break
             except subprocess.TimeoutExpired as exc:
                 if control.clock.remaining(timeout) <= 0:

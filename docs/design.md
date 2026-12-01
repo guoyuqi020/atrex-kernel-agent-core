@@ -31,7 +31,7 @@ rewrite the Agent repository; the next segment resumes the Session and workspace
 
 All GPU measurements, failed attempts and source evidence enter the central
 `measurements/` store. Lineages record visible IDs; Agent `records/` files are projections.
-`research-library/` stores immutable Direction and Experiment versions, with attachments
+`research-library/` stores immutable Idea and Experiment versions, with attachments
 and review evidence. `submissions/` stores versioned final-source reviews. Runtime requests
 and Agent/reviewer conversation and token usage remain in Campaign-private audit storage.
 
@@ -42,8 +42,8 @@ asynchronous visibility follows publication updates. Revision remains owner-only
 
 ## Optimization and submissions
 
-A Direction describes a durable optimization program; Experiments describe specific tests,
-measurements and interpretation. A supported Experiment does not complete its Direction.
+A Idea describes a durable optimization program; Experiments describe specific tests,
+measurements and interpretation. A supported Experiment does not complete its Idea.
 Research annotations are optional. The default serial launch disables both modules.
 
 `submit-kernel` reviews an exact Agent commit. It requires a passing complete full Evaluate

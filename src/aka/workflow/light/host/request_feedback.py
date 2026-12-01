@@ -12,12 +12,12 @@ from copy import deepcopy
 
 
 JOURNAL_TOOLS = {
-    "direction_update": "update-direction", "experiment_record": "record-experiment",
+    "idea_update": "record-idea", "experiment_record": "record-experiment",
     "kernel_submit": "submit-kernel",
-    "direction_prioritize": "prioritize-direction",
+    "idea_prioritize": "prioritize-idea",
 }
-DIRECTION_TOOLS = {
-    "direction_update", "direction_prioritize",
+IDEA_TOOLS = {
+    "idea_update", "idea_prioritize",
 }
 EXPERIMENT_TOOLS = {"experiment_record"}
 
@@ -36,32 +36,20 @@ def _object(properties, required):
             "additionalProperties": False}
 
 
-def journal_schema(operation, body, *, research_records=False, directions_enabled=None,
+def journal_schema(operation, body, *, research_records=False, ideas_enabled=None,
                    experiments_enabled=None):
     """The schema describes the JSON request file, not its HTTP envelope."""
     from aka.workflow.light.host.journal import (
-        DIRECTION_PROPOSAL_FIELDS,
-        DIRECTION_PROPOSAL_OPTIONAL_FIELDS,
-        DIRECTION_REVISION_FIELDS,
-        DIRECTION_CHANGE_SCOPES,
-        DIRECTION_UPDATE_FIELDS,
-        DIRECTION_CLOSURE_FIELDS,
         EXPERIMENT_FIELDS,
         EXPERIMENT_OPTIONAL_FIELDS,
         EXPERIMENT_EXPECTATION_FIELDS,
         EXPERIMENT_EXPECTATION_ASSESSMENTS,
     )
-    from aka.workflow.light.host.direction_lifecycle import (
-        DIRECTION_ACTIONS,
-        DIRECTION_REVISION_ACTION,
-        CLOSURES,
-    )
-    from aka.workflow.light.host.direction_genealogy import RELATIONSHIPS
 
-    directions_enabled = research_records if directions_enabled is None else directions_enabled
+    ideas_enabled = research_records if ideas_enabled is None else ideas_enabled
     experiments_enabled = research_records if experiments_enabled is None else experiments_enabled
-    if operation in DIRECTION_TOOLS and not directions_enabled:
-        return {"available": False, "reason": "directions_disabled"}
+    if operation in IDEA_TOOLS and not ideas_enabled:
+        return {"available": False, "reason": "ideas_disabled"}
     if operation in EXPERIMENT_TOOLS and not experiments_enabled:
         return {"available": False, "reason": "experiments_disabled"}
     if operation == "kernel_submit":
@@ -99,8 +87,9 @@ def journal_schema(operation, body, *, research_records=False, directions_enable
             "disposition": {"type": "string", "enum": sorted(WIKI_USAGE_DISPOSITIONS)},
         }, {"query_id", "disposition"})
         usage["anyOf"] = [{"required": ["wiki_id"]}, {"required": ["cite"]}]
-        fields = set(EXPERIMENT_FIELDS)
-        properties = {key: _text() for key in fields | EXPERIMENT_OPTIONAL_FIELDS}
+        fields = set() if body.get("experiment_id") else set(EXPERIMENT_FIELDS)
+        properties = {key: _text() for key in EXPERIMENT_FIELDS | EXPERIMENT_OPTIONAL_FIELDS}
+        properties["content"] = {"type": "string", "minLength": 1}
         properties["implementation"]["description"] = (
             "Concrete implementation, probe, or test method and its difference from prior attempts. "
             "Omission on revision preserves the previous value."
@@ -124,8 +113,9 @@ def journal_schema(operation, body, *, research_records=False, directions_enable
             "type": "string",
             "pattern": "^experiment_[0-9a-f]{32}$",
             "description": (
-                "Omit to create a new Experiment. Supply an editable local Experiment ID "
-                "to submit its next reviewed revision."
+                "Omit for a new trial. Supply your existing Experiment ID only to correct text, evidence, "
+                "omitted already-obtained results, or association. Changed implementation, parameters "
+                "or test method followed by another trial should create a new Experiment."
             ),
         }
         properties["references"] = {
@@ -138,141 +128,45 @@ def journal_schema(operation, body, *, research_records=False, directions_enable
                 "Workspace-relative files or directories to archive with this Experiment"
             ),
         }
-        if directions_enabled:
-            properties["direction_id"] = {
-                "type": "string",
-                "pattern": "^direction_[0-9a-f]{32}$",
-                "description": (
-                    "Intended local Direction. An explicitly named proposed Direction is valid "
-                    "without requiring it to start first; omission is inferred only "
-                    "when exactly one local Direction is in progress; otherwise it remains unassociated. "
-                    "A revision may attach it to a local Direction; an existing binding is immutable."
-                ),
+        if ideas_enabled:
+            properties["idea_id"] = {
+                "type": ["string", "null"],
+                "pattern": "^idea_[0-9a-f]{32}$",
+                "description": "Optional visible Idea, including a peer Idea. Revisions may relink or use null to detach.",
             }
         properties.update(gateway_record_ids=_ids("gateway-", minimum=0),
                           wiki_usage={"type": "array", "maxItems": 64, "items": usage},
                           wiki_query_ids={"type": "array", "maxItems": 64, "items": query_id},
                           wiki_usage_status={"type": "string", "enum": sorted(WIKI_USAGE_STATUSES)})
         return _object(properties, fields)
-    if operation == "direction_prioritize":
+    if operation == "idea_prioritize":
         schema = _object({
-            "direction_id": {"type": "string", "pattern": "^direction_[0-9a-f]{32}$"},
-            "before_direction_id": {"type": "string", "pattern": "^direction_[0-9a-f]{32}$"},
-            "after_direction_id": {"type": "string", "pattern": "^direction_[0-9a-f]{32}$"},
+            "idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
+            "before_idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
+            "after_idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
             "reason": _text(),
-        }, {"direction_id", "reason"})
-        schema["not"] = {"required": ["before_direction_id", "after_direction_id"]}
+        }, {"idea_id", "reason"})
+        schema["not"] = {"required": ["before_idea_id", "after_idea_id"]}
         return schema
-    if operation == "direction_update":
-        action = body.get("action")
-        if not isinstance(action, str) or action not in DIRECTION_ACTIONS:
-            return {"oneOf": [journal_schema(operation, {"action": item}, research_records=True,
-                                              directions_enabled=True, experiments_enabled=experiments_enabled)
-                              for item in sorted(DIRECTION_ACTIONS)]}
-        fields = (DIRECTION_PROPOSAL_FIELDS if action == "propose" else
-                  DIRECTION_REVISION_FIELDS if action == DIRECTION_REVISION_ACTION else
-                  DIRECTION_CLOSURE_FIELDS if action in CLOSURES else DIRECTION_UPDATE_FIELDS)
-        properties = {key: _text() for key in fields}
-        properties["action"] = {"const": action}
-        if action in {"complete", "abandon"}:
-            properties["action"]["description"] = (
-                "Requires in_progress and a supported Review of this terminal decision. "
-                "A partial or unavailable Review leaves the Direction in_progress."
-            )
-        elif action == "start":
-            properties["action"]["description"] = (
-                "Start proposed, deferred or blocked work without another Review; "
-                "partially_supported is sufficient. analysis is optional; omitting it preserves the current assessment."
-            )
-            properties["analysis"] = {
-                **_text(), "description": "Optional analysis; omit to preserve the existing assessment."
-            }
-        elif action in {"defer", "block"}:
-            properties["action"]["description"] = (
-                "Pause in_progress work with analysis and reopen_condition; "
-                "partially_supported Review is sufficient."
-            )
-        if action in {"propose", DIRECTION_REVISION_ACTION}:
-            properties["name"]["description"] = (
-                "Short name for the optimization bottleneck or architecture path."
-            )
-            properties["change_scope"] = {
-                "enum": sorted(DIRECTION_CHANGE_SCOPES),
-                "description": (
-                    "Scope of the Kernel path affected or unlocked by the objective; for a "
-                    "probe-led Direction this is not the number of files touched by the probe."
-                ),
-            }
-            properties["objective"]["description"] = (
-                "Optimization bottleneck or architecture goal this Direction is responsible for "
-                "resolving across its planned variants."
-            )
-            properties["applicability"]["description"] = (
-                "Workload, Shape regime, semantic case, or hardware/compiler condition where "
-                "the Direction applies."
-            )
-            properties["expected_benefit"]["description"] = (
-                "Expected Kernel improvement or consequential implementation decision that this "
-                "Direction can unlock."
-            )
-            for key in ("plan", "stop_conditions"):
-                properties[key] = {"type": "array", "maxItems": 64,
-                                   "items": {"type": "string", "minLength": 1, "maxLength": 4000}}
-            properties["plan"]["description"] = (
-                "Architecture families, implementation variants, and measurements to explore."
-            )
-            properties["stop_conditions"]["description"] = (
-                "Optional array of non-empty conditions that make further work on this "
-                "Direction no longer worthwhile."
-            )
-            if action == "propose":
-                properties.update(relationship={"enum": list(RELATIONSHIPS)},
-                                  derived_from_direction_ids=_ids("direction_", maximum=32),
-                                  **({"derived_from_experiment_ids": _ids("experiment_", maximum=32)}
-                                     if experiments_enabled else {}))
-                if not experiments_enabled:
-                    properties["gateway_record_ids"] = _ids(
-                        "gateway-", minimum=0, maximum=64
-                    )
-            else:
-                properties["analysis"] = {
-                    **_text(),
-                    "description": "Optional current assessment or interim findings. Omit to preserve the previous analysis; lifecycle status stays unchanged.",
-                }
-                properties["direction_id"] = {
-                    "type": "string",
-                    "pattern": "^direction_[0-9a-f]{32}$",
-                    "description": (
-                        "Editable local Direction identity. Proposed and active revisions receive "
-                        "independent Review without changing lifecycle status."
-                    ),
-                }
-                if not experiments_enabled:
-                    properties["gateway_record_ids"] = _ids(
-                        "gateway-", minimum=0, maximum=64
-                    )
-            for key in DIRECTION_PROPOSAL_OPTIONAL_FIELDS:
-                properties.setdefault(key, _text())
-        else:
-            properties["direction_id"] = {"type": "string", "pattern": "^direction_[0-9a-f]{32}$"}
-            if action in CLOSURES:
-                properties["reopen_condition"] = _text()
-                if experiments_enabled:
-                    properties["supporting_experiment_ids"] = _ids(
-                        "experiment_", minimum=0, maximum=32
-                    )
-                    properties["supporting_experiment_ids"]["description"] = (
-                        "Optional measured Experiments that support this lifecycle decision."
-                    )
-                else:
-                    properties["gateway_record_ids"] = _ids(
-                        "gateway-", minimum=0, maximum=64
-                    )
-                    properties["gateway_record_ids"]["description"] = (
-                        "Optional Gateway Record evidence that informed this Direction-only "
-                        "lifecycle decision."
-                    )
-        return _object(properties, fields)
+    if operation == "idea_update":
+        properties = {
+            "documents": {"type": "object", "required": ["proposal.md"], "additionalProperties": False,
+                "properties": {name: {"type": "string", "minLength": 1} for name in
+                               ("proposal.md", "spec.md", "design.md", "tasks.md")}},
+            "base_revision": {"type": "integer", "minimum": 0},
+            "name": _text(), "content": {"type": "string", "minLength": 1,
+                "description": "Free-form Markdown research document. No required sections."},
+            "idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$",
+                        "description": "Omit to create; supply your own ID to save a new version."},
+            "status": {"enum": ["open", "paused", "closed"],
+                       "description": "Optional, reversible annotation. Omitted on revision: unchanged."},
+            "gateway_record_ids": _ids("gateway-", minimum=0),
+        }
+        schema = _object(properties, set() if body.get("idea_id") else {"name"})
+        if not body.get("idea_id"):
+            schema["anyOf"] = [{"required": ["content"]}, {"required": ["documents"]}]
+        schema["not"] = {"required": ["content", "documents"]}
+        return schema
     return None
 
 
@@ -397,10 +291,10 @@ def field_issues(body, schema):
     return issues
 
 
-def augment_error(response, *, route, request, research_records=False, directions_enabled=None,
+def augment_error(response, *, route, request, research_records=False, ideas_enabled=None,
                   experiments_enabled=None, parser=None, catalog=(), enabled_kinds=None):
     """Add only public format guidance; preserve authoritative recovery/classification."""
-    directions_enabled = research_records if directions_enabled is None else directions_enabled
+    ideas_enabled = research_records if ideas_enabled is None else ideas_enabled
     experiments_enabled = research_records if experiments_enabled is None else experiments_enabled
     result = deepcopy(response)
     request = request if isinstance(request, dict) else {}
@@ -418,7 +312,7 @@ def augment_error(response, *, route, request, research_records=False, direction
         body = request.get("request")
         body = body if isinstance(body, dict) else {}
         schema = journal_schema(operation, body, research_records=research_records,
-                                directions_enabled=directions_enabled,
+                                ideas_enabled=ideas_enabled,
                                 experiments_enabled=experiments_enabled)
         if schema is not None:
             result["request_schema"] = schema
@@ -431,7 +325,7 @@ def augment_error(response, *, route, request, research_records=False, direction
         else:
             result["supported_operations"] = [
                 op for op in JOURNAL_TOOLS
-                if (op not in DIRECTION_TOOLS or directions_enabled)
+                if (op not in IDEA_TOOLS or ideas_enabled)
                 and (op not in EXPERIMENT_TOOLS or experiments_enabled)
             ]
         if operation in JOURNAL_TOOLS:

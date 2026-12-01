@@ -237,8 +237,8 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
 |---|---:|---|
 | `--stale-after SECONDS` | `600` | Classify a lock-owning lineage with no active Supervisor request as `running_no_recent_activity` after this age; does not stop it |
 | `--lineage NAME` | all | Return only this scope; repeatable |
-| `--research-limit N` | `50` | Maximum Direction rows and Experiment rows per lineage; positive integer |
-| `--all-research` | off | Return every Direction and Experiment; overrides the limit |
+| `--research-limit N` | `50` | Maximum Idea rows and Experiment rows per lineage; positive integer |
+| `--all-research` | off | Return every Idea and Experiment; overrides the limit |
 | `--json` | off | Indented JSON |
 | `--compact` | off | Single-line JSON |
 
@@ -283,15 +283,15 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
       },
       "runtime_configuration": {"optimization_mode": "ultra", "hardware": "L20D"},
       "research": {
-        "enabled_modules": ["directions", "experiments"],
-        "direction_counts": {"in_progress": 1, "deferred": 2},
-        "directions": [{"direction_id": "direction_...", "status": "in_progress", "local_rank": 1}],
+        "enabled_modules": ["ideas", "experiments"],
+        "idea_counts": {"in_progress": 1, "deferred": 2},
+        "ideas": [{"idea_id": "idea_...", "status": "in_progress", "local_rank": 1}],
         "experiment_count": 3,
         "experiments": [{"experiment_id": "experiment_...", "gateway_record_ids": ["gateway-..."]}],
-        "focus_direction_id": "direction_...",
-        "active_direction_ids": ["direction_..."],
-        "local_direction_queue": ["direction_..."],
-        "shared_direction_queue": ["direction_peer_..."],
+        "focus_idea_id": "idea_...",
+        "active_idea_ids": ["idea_..."],
+        "local_idea_queue": ["idea_..."],
+        "shared_idea_queue": ["idea_peer_..."],
         "last_shared_queue_sync": {"sequence": 27, "origin": {"epoch": 2}},
         "peer_git_refs": {"available": true, "count": 2, "refs": []},
         "claim_reviews": {"count": 4, "quality_counts": {"supported": 3}}
@@ -325,7 +325,7 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
   main-Agent capture paths. To explain current optimization work, read only the last 100 JSONL
   events by default.
 - `supervisor_activity` is the latest or current authoritative Runtime request. Active entries carry
-  the operation, state, and elapsed time; long `record-experiment` / `update-direction` requests are
+  the operation, state, and elapsed time; long `record-experiment` / `record-idea` requests are
   projected as `claim_review`. A completed background Runtime request also advances the lineage's
   newest durable activity.
 - `runtime_configuration` is the actual saved Runtime configuration, including mode, hardware,
@@ -333,7 +333,7 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
   Current Campaigns read it from top-level `campaign.json`; detached `runtime-config.json` is a
   read-only compatibility input for older Campaigns.
 - `details_truncated` tells whether Research details were bounded.
-- `local_direction_queue` and `shared_direction_queue` show local preference and peer publication;
+- `local_idea_queue` and `shared_idea_queue` show local preference and peer publication;
   they do not prove peer work was adopted.
 - `peer_git_refs` are imported read-only peer refs; they do not modify local HEAD.
 - `tokens.main_agent`, `tokens.reviews`, and `tokens.all_paths` separate the accounting paths.
@@ -880,18 +880,18 @@ export_light_gateway_record.py
   → Runtime request + every Agate attempt + exact Agent receipt for the logical request
 ```
 
-### Check Direction/Experiment behavior
+### Check Idea/Experiment behavior
 
 Use `light_lineage_status.py` to verify:
 
 1. `enabled_modules` matches the launch configuration;
-2. Direction lifecycle and local/shared rank change over time;
+2. Idea lifecycle and local/shared rank change over time;
 3. Experiments reference Gateway Records and candidate commits where appropriate;
 4. claim-review quality is not permanently stuck at partially supported/unreviewed;
 5. `last_shared_queue_sync` and `peer_git_refs` update at synchronization boundaries.
 
 A supported Review does not mean a Kernel was accepted. A supported Experiment does not imply its
-Direction should be closed.
+Idea should be closed.
 
 ## 12. Token semantics
 
@@ -912,7 +912,7 @@ Usage objects can contain:
 - `total_tokens` follows the Provider/Session total convention.
 - `reasoning_tokens` is a breakdown and must not be added to total tokens again.
 - `main_agent` and `reviews` remain separate; `all_paths` is their combined accounting path.
-- Review usage can be split into `final_source_policy_review`, `direction_claim_review`,
+- Review usage can be split into `final_source_policy_review`, `idea_claim_review`,
   `experiment_claim_review`, and `supplemental_numerical_review`.
 - `measurement=exact` means all counters are provider-native and complete.
 - `estimated` means finalized conversation evidence supplied a best-effort estimate because the

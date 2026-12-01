@@ -18,10 +18,10 @@ and the saved Record.
 
 | ID | Meaning | Use |
 | --- | --- | --- |
-| `gateway-…` | One saved measurement operation | Measured evidence, result reader, direct report citation when the Experiment module is disabled |
+| `gateway-…` | One saved measurement operation | Measured evidence, result reader, research evidence links |
 | full Git commit ID | Exact committed Kernel source; exposed as `kernel_commit_id` | Source reader, measurement index, peer Git history |
-| `direction_…` | Optimization objective and lifecycle | `PROGRESS.md`, `research-library/directions/<direction_id>/vN/direction.json`, Direction updates |
-| `experiment_…` | Concrete test and interpretation tied to measurement IDs | `research-library/experiments/<experiment_id>/vN/experiment.json`, closure and report |
+| `idea_…` | High-level research idea | `PROGRESS.md`, `research-library/ideas/<idea_id>/vN/idea.json`, Idea updates |
+| `experiment_…` | Concrete test and interpretation tied to measurement IDs | `research-library/experiments/<experiment_id>/vN/experiment.json`, research document revisions |
 
 Agate Job IDs cannot replace these IDs.
 
@@ -42,9 +42,27 @@ branch from, restore or compare the corresponding source.
 Use returned IDs, not these illustrative examples. Shape parameters are public through
 `shapes.json` only in exposed mode; in hidden mode every Shape ID is opaque. Profile duration and
 Evaluate latency are different measurements; a diagnostic cannot establish untested performance.
-When checking out an older Kernel, reuse a visible Experiment whose measured decision has a `supported` Review and whose saved full Evaluate
-still matches that exact commit, or record a new Experiment when the interpretation or evidence has
-changed. Source-policy review is requested separately with `submit-kernel`.
+When checking out an older Kernel, inspect its matching saved measurements and reachable Git
+source. Research interpretation and Review labels do not replace exact-commit evaluation evidence.
+Read `.agents/skills/submit-kernel/SKILL.md` when ready to submit.
+
+## Continue a measured peer Kernel
+
+
+Epoch sharing imports exact peer Git history through remote-tracking refs such as
+`atrex/T2`. Keep or commit local work before switching. Inspect or continue the
+peer source with normal Git:
+
+```bash
+git log --oneline --decorate atrex/T2
+git diff HEAD atrex/T2
+git switch -c explore/t2 atrex/T2
+```
+
+The checked-out commit is the Kernel ID. Switching source does not assert correctness, performance,
+or acceptance; evaluate the resulting clean HEAD normally. Legacy evidence whose original Git object
+is unavailable stays private to Supervisor recovery and is not projected as reusable Agent evidence.
+
 
 ## Per-Shape accepted-submission Pareto
 
@@ -67,21 +85,3 @@ Dev results do not count. Failed, incomplete and invalid records are excluded.
 The projection remains available with research recording disabled. Equal latencies break ties by
 Kernel commit ID, then Record ID. These are observed minima, not a statistically confirmed bound or a
 single Kernel that achieves every minimum; combining implementations requires a new full Evaluate.
-
-## Errors
-
-Research/report validation errors return `ok:false`, `repairable:true`, and `error` with
-`code`, `message`, `next_action`; field errors also list missing/unexpected/allowed fields.
-Fix the indicated request or lifecycle state and call again. This is not permission to replay an
-unknown-outcome mutation. Missing/corrupt private storage and post-write publication failures are
-infrastructure errors, not input mistakes.
-
-- Duplicate measurement: read `error.gateway_record_id`; do not submit another GPU task.
-- Kernel submission needs evaluation: inspect `evaluation_evidence`; run a standard full Evaluate
-  for the exact commit, then submit it again. A failed saved Evaluate must be repaired in a new
-  commit and remeasured.
-- Kernel source review rejected: inspect `diagnostics`, repair the final-source policy violation in
-  a new commit, run its full Evaluate, and submit that exact commit. Rejection never changes Git or
-  measurement records.
-- Unknown transport outcome: inspect `PROGRESS.md` and the projected research files, or ask the
-  operator before resubmitting a write.

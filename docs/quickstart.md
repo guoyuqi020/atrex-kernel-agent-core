@@ -224,13 +224,13 @@ Save a composition patch, then pass `--patch /path/to/options.json` alongside th
   "patches": [
     {"id": "workflow", "config": {
       "startup": true,
-      "tool_modules": ["directions"]
+      "tool_modules": ["ideas"]
     }}
   ]
 }
 ```
 
-This example enables Direction-only research. Both research modules
+This example enables Idea-only research. Both research modules
 are disabled by default. Agent Sessions and Reviews have no active-time limit. All measurement
 evidence is retained centrally; explicit ABBA is optional.
 

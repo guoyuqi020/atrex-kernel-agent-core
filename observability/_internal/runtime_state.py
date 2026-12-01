@@ -37,7 +37,7 @@ from observability._internal.runtime_audit import _audit_calls
 AGATE_KINDS = frozenset(
     {"run", "evaluate", "same_allocation_abba", "abba", "profile", "check", "disassemble", "dev"}
 )
-CLAIM_REVIEW_TOOLS = frozenset({"record-experiment", "update-direction"})
+CLAIM_REVIEW_TOOLS = frozenset({"record-experiment", "record-idea"})
 
 
 def _supervisor_activity_rows(scope) -> list[dict]:

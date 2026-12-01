@@ -67,21 +67,12 @@ def measured_trial(service, number):
     return record["gateway_record_id"]
 
 
-def start_direction(service):
-    proposed = service.execute({"operation": "direction_update", "request": {
-        "action": "propose", "name": "Decode parallelism and traffic architecture",
-        "change_scope": "major_redesign", "objective": "Improve decode parallelism",
-        "applicability": "Short-query workloads", "expected_benefit": "Lower full-workload latency",
-        "plan": ["Compare partition families", "Explore workload dispatch"],
-    }})
-    started = service.execute({"operation": "direction_update", "request": {
-        "action": "start", "direction_id": proposed["direction_id"],
-    }})
-    assert "review" not in started
-    return started
+def start_idea(service):
+    return service.execute({"operation": "idea_update", "request": {
+        "name": "Decode parallelism", "content": "Explore partitioning with input reuse."}})
 
 
-@pytest.mark.parametrize("modules", [("experiments",), ("directions", "experiments")])
+@pytest.mark.parametrize("modules", [("experiments",), ("ideas", "experiments")])
 @pytest.mark.parametrize("quality", ["supported", "partially_supported"])
 def test_related_trials_archive_together_without_forcing_revise(tmp_path, modules, quality):
     seen = []
@@ -95,15 +86,16 @@ def test_related_trials_archive_together_without_forcing_revise(tmp_path, module
         return review()
 
     service = service_at(tmp_path / "campaign", modules, reviewer)
-    started = start_direction(service) if "directions" in modules else None
+    started = start_idea(service) if "ideas" in modules else None
     records = [measured_trial(service, number) for number in (1, 2)]
     assert not any("experiment_id" in target for target in seen)
     request = {"name": "Partition-family comparison", "intent": "Choose whether to try dispatch",
                "interpretation": "Long shapes improved, short shapes regressed. Cause unknown; try dispatch.",
+               "content": "Long shapes improved, short shapes regressed; try dispatch.",
                "gateway_record_ids": records}
     if started:
-        request["direction_id"] = started["direction_id"]
-        direction_before = deepcopy(service.research.read()["directions"][started["direction_id"]])
+        request["idea_id"] = started["idea_id"]
+        idea_before = deepcopy(service.research.read()["ideas"][started["idea_id"]])
     result = service.execute({"operation": "experiment_record", "request": request})
     receipt = result["review"]
     assert receipt["archive_status"] == "archived"
@@ -116,8 +108,8 @@ def test_related_trials_archive_together_without_forcing_revise(tmp_path, module
         assert "only when" in receipt["runtime_action"]
         assert "solely to obtain supported" in receipt["runtime_action"]
     elif started:
-        assert receipt["direction_status"] == "in_progress"
-        assert "neither a mechanism proof nor an immediate Direction revision" in receipt["runtime_action"]
+        assert receipt["idea_status"] == "open"
+        assert "does not close its Idea or require an immediate Idea revision" in receipt["runtime_action"]
     projected = json.loads((service.workspace / result["archive_path"]).read_text())
     assert projected["gateway_record_ids"] == records
     assert projected["scientific_next_check"] == NO_CHECK
@@ -125,8 +117,8 @@ def test_related_trials_archive_together_without_forcing_revise(tmp_path, module
     for record_id in records:
         assert MeasurementStore(service.measurement_root).read(record_id)["gateway_record_id"] == record_id
     if started:
-        assert service.research.read()["directions"][started["direction_id"]] == direction_before
-    # Another trial remains usable without first revising the partial Experiment or Direction.
+        assert service.research.read()["ideas"][started["idea_id"]] == idea_before
+    # Another trial remains usable without first revising the partial Experiment or Idea.
     next_record = measured_trial(service, 3)
     hint = service.experiment_recording_hint({"gateway_record_id": next_record})
     assert hint["gateway_record_ids"] == [next_record]
@@ -149,179 +141,53 @@ def test_no_check_does_not_override_decision_critical_evidence():
         validate_review(result)
 
 
-@pytest.mark.parametrize("modules", [("directions",), ("directions", "experiments")])
-def test_start_analysis_optional_in_schema_validation_and_archived_revision(tmp_path, modules):
-    from aka.workflow.light.host.request_feedback import journal_schema
-    seen = []
-    def reviewer(root, **kwargs):
-        seen.append(root)
-        return review("partially_supported")
-    service = service_at(tmp_path / "campaign", modules, reviewer)
-    started = start_direction(service)
-    identity = started["direction_id"]
-    assert len(seen) == 1
-    assert service.research.read()["directions"][identity].get("analysis") is None
-    paused = service.execute({"operation": "direction_update", "request": {
-        "action": "defer", "direction_id": identity, "analysis": "Prior assessment",
-        "reopen_condition": "The next architecture family becomes useful",
-    }})
-    schema = journal_schema("direction_update", {"action": "start"},
-        directions_enabled=True, experiments_enabled="experiments" in modules)
-    assert set(schema["required"]) == {"action", "direction_id"}
-    assert "analysis" in schema["properties"]
-    closure = journal_schema("direction_update", {"action": "complete"},
-        directions_enabled=True, experiments_enabled="experiments" in modules)
-    assert "analysis" in closure["required"]
-    for invalid in (None, "", 42):
-        with pytest.raises((ValueError, AgentRequestError)):
-            service.execute({"operation": "direction_update", "request": {
-                "action": "start", "direction_id": identity, "analysis": invalid,
-            }})
-    restarted = service.execute({"operation": "direction_update", "request": {
-        "action": "start", "direction_id": identity, "analysis": "New assessment",
-    }})
-    assert "review" not in restarted and len(seen) == 2
-    archived = json.loads((service.workspace / restarted["archive_path"]).read_text())
-    assert archived["analysis"] == "New assessment"
-    assert archived["revision"] == paused["revision"] + 1
-    assert archived["status"] == "in_progress"
-
-
-def test_partial_direction_keeps_lifecycle_and_does_not_require_more_review(tmp_path):
-    seen = []
-
-    def reviewer(root, **kwargs):
-        seen.append(json.loads((root / "submissions/target.json").read_text()))
-        return review("partially_supported")
-
-    service = service_at(tmp_path / "campaign", ("directions",), reviewer)
-    started = start_direction(service)
-    assert len(seen) == 1
-    view = service.research.read()["directions"][started["direction_id"]]
-    assert view["status"] == "in_progress"
-    assert view["claim_review_quality"] == "partially_supported"
-    assert view["scientific_next_check"] == NO_CHECK
-    record_id = measured_trial(service, 1)
-    assert service.experiment_recording_hint({"gateway_record_id": record_id}) is None
-
-
-@pytest.mark.parametrize("modules", [("directions",), ("directions", "experiments")])
-@pytest.mark.parametrize("action", ["complete", "abandon"])
+@pytest.mark.parametrize("modules", [("ideas",), ("ideas", "experiments")])
 @pytest.mark.parametrize("quality", ["supported", "partially_supported", "unsupported", "review_unavailable"])
-def test_terminal_direction_requires_current_supported_review(tmp_path, modules, action, quality):
-    seen = []
-    terminal_quality = quality
-
-    def reviewer(root, **kwargs):
-        target = json.loads((root / "submissions/target.json").read_text())
-        seen.append(target)
-        if target["action"] == "propose":
-            return review()
-        if terminal_quality == "review_unavailable":
-            raise RuntimeError("Reviewer transport unavailable")
-        return review(terminal_quality)
-
+def test_document_states_and_corrections_are_never_review_gated(tmp_path, modules, quality):
+    def reviewer(*args, **kwargs):
+        if quality == "review_unavailable":
+            raise RuntimeError("offline")
+        return review(quality)
     service = service_at(tmp_path / "campaign", modules, reviewer)
-    started = start_direction(service)
-    direction_id = started["direction_id"]
-    before = deepcopy(service.research.read()["directions"][direction_id])
-    request = {"operation": "direction_update", "request": {
-        "action": action, "direction_id": direction_id,
-        "analysis": "All worthwhile architecture families have been assessed.",
-    }}
-    if quality != "supported":
-        with pytest.raises(AgentRequestError) as rejected:
-            service.execute(request)
-        error = rejected.value.response["error"]
-        assert error["code"] == (
-            "research_claim_unsupported" if quality == "unsupported" else "direction_review_insufficient"
-        )
-        assert error["review"]["claim_review_quality"] == quality
-        assert error["review"]["archive_status"] == "not_archived"
-        assert "archive_path" not in error
-        if quality != "unsupported":
-            assert error["direction_status"] == "in_progress"
-            assert error["required_claim_review_quality"] == "supported"
-            assert "remains in_progress" in error["review"]["runtime_action"]
-        assert service.research.read()["directions"][direction_id] == before
-        assert len(list((service.workspace / "research-library/directions" / direction_id).glob("v*"))) == 2
-        audits = list((service.measurement_root / "reviews" / direction_id).glob("attempts/*/result.json"))
-        assert len(audits) == 1
-        audit = json.loads(audits[0].read_text())["review"]
-        assert audit["claim_review_quality"] == quality
-        assert audit["archive_status"] == "not_archived"
-        terminal_quality = "supported"
-
-    result = service.execute(request)
-    assert result["review"]["archive_status"] == "archived"
-    assert result["review"]["claim_review_quality"] == "supported"
-    assert result["revision"] == 3
-    view = service.research.read()["directions"][direction_id]
-    assert view["status"] == {"complete": "completed", "abandon": "abandoned"}[action]
-    assert view["claim_review_quality"] == "supported"
-    assert [item["action"] for item in seen] == (
-        ["propose", action] if quality == "supported" else ["propose", action, action]
-    )
+    first = start_idea(service)
+    identity = first["idea_id"]
+    original = (service.workspace / first["document_path"]).read_bytes()
+    for status in ("closed", "paused", "open", "closed"):
+        result = service.execute({"operation": "idea_update", "request": {
+            "idea_id": identity, "status": status,
+            "content": f"Corrected interpretation while {status}."}})
+        assert result["idea_status"] == status
+        assert result["review"]["archive_status"] == "archived"
+        assert result["review"]["claim_review_quality"] == quality
+        assert (service.workspace / first["document_path"]).read_bytes() == original
+        assert not result.get("workspace_projection")
+    result = service.execute({"operation": "idea_update", "request": {
+        "idea_id": identity, "content": "Further correction; no status change."}})
+    assert result["idea_status"] == "closed"
+    assert result["revision"] == 6
 
 
-@pytest.mark.parametrize("modules", [("directions",), ("directions", "experiments")])
-@pytest.mark.parametrize("action", ["defer", "block"])
-def test_partial_pause_and_restart_require_no_experiment(tmp_path, modules, action):
-    seen = []
-
-    def reviewer(root, **kwargs):
-        seen.append(json.loads((root / "submissions/target.json").read_text())["action"])
-        return review("partially_supported")
-
-    service = service_at(tmp_path / "campaign", modules, reviewer)
-    started = start_direction(service)
-    direction_id = started["direction_id"]
-    paused = service.execute({"operation": "direction_update", "request": {
-        "action": action, "direction_id": direction_id,
-        "analysis": "Other work currently has greater expected value.",
-        "reopen_condition": "The next measurement resolves the prioritization uncertainty.",
-    }})
-    assert paused["review"]["claim_review_quality"] == "partially_supported"
-    assert paused["review"]["archive_status"] == "archived"
-    assert service.research.read()["directions"][direction_id]["status"] == {
-        "defer": "deferred", "block": "blocked"
-    }[action]
-    restarted = service.execute({"operation": "direction_update", "request": {
-        "action": "start", "direction_id": direction_id,
-    }})
-    assert "review" not in restarted
-    assert service.research.read()["directions"][direction_id]["analysis"] == "Other work currently has greater expected value."
-    assert seen == ["propose", action]
-    view = service.research.read()["directions"][direction_id]
-    assert view["status"] == "in_progress"
-    assert view["claim_review_quality"] == "partially_supported"
-
-
-@pytest.mark.parametrize("modules", [("directions",), ("experiments",), ("directions", "experiments")])
+@pytest.mark.parametrize("modules", [("ideas",), ("experiments",), ("ideas", "experiments")])
 def test_disabled_claim_review_archives_supported_without_reviewer(tmp_path, modules):
     def forbidden(*args, **kwargs):
         pytest.fail("Disabled Claim Review must not call the reviewer")
 
     service = service_at(tmp_path / "campaign", modules, forbidden, claim_review_enabled=False)
     results = []
-    direction_id = None
-    if "directions" in modules:
-        direction_id = start_direction(service)["direction_id"]
-        results.append(service.execute({"operation": "direction_update", "request": {
-            "action": "revise", "direction_id": direction_id, "analysis": "Updated assessment",
-            "name": "Decode parallelism and traffic architecture", "change_scope": "major_redesign",
-            "objective": "Improve decode parallelism", "applicability": "Short-query workloads",
-            "expected_benefit": "Lower full-workload latency",
-            "plan": ["Compare partition families", "Explore workload dispatch"],
+    idea_id = None
+    if "ideas" in modules:
+        idea_id = start_idea(service)["idea_id"]
+        results.append(service.execute({"operation": "idea_update", "request": {
+            "idea_id": idea_id, "content": "Updated assessment and remaining branches.",
         }}))
     if "experiments" in modules:
         evidence = service.workspace / "scratch/probe.txt"
         evidence.parent.mkdir()
         evidence.write_text("frozen evidence")
-        request = {"name": "Probe", "intent": "Choose the next trial", "interpretation": "Try a new tile",
+        request = {"content": "Try a new tile", "name": "Probe", "intent": "Choose the next trial", "interpretation": "Try a new tile",
                    "references": ["scratch/probe.txt"]}
-        if direction_id:
-            request["direction_id"] = direction_id
+        if idea_id:
+            request["idea_id"] = idea_id
         result = service.execute({"operation": "experiment_record", "request": request})
         results.append(result)
         results.append(service.execute({"operation": "experiment_record", "request": {
@@ -331,9 +197,9 @@ def test_disabled_claim_review_archives_supported_without_reviewer(tmp_path, mod
             service.execute({"operation": "experiment_record", "request": {
                 **request, "references": ["scratch/missing.txt"],
             }})
-    if direction_id:
-        results.append(service.execute({"operation": "direction_update", "request": {
-            "action": "complete", "direction_id": direction_id, "analysis": "The program is exhausted.",
+    if idea_id:
+        results.append(service.execute({"operation": "idea_update", "request": {
+            "status": "closed", "idea_id": idea_id, "content": "The program is exhausted.",
         }}))
     for result in results:
         receipt = result["review"]
@@ -357,6 +223,6 @@ def test_claim_review_option_default_and_validation():
     assert WorkflowOptions().claim_review is False
     assert WorkflowOptions(claim_review=True).claim_review is True
     assert WorkflowOptions(claim_review=False).claim_review is False
-    validate_config({"tool_modules": ["directions", "experiments"], "claim_review": False})
+    validate_config({"tool_modules": ["ideas", "experiments"], "claim_review": False})
     with pytest.raises(ValueError, match="claim_review must be boolean"):
         WorkflowOptions(claim_review="false")

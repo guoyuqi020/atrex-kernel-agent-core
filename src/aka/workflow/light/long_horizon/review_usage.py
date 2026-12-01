@@ -13,7 +13,7 @@ from aka.workflow.light.support.paths import supervisor_campaign_root
 
 REVIEW_KINDS = frozenset({
     "final_source_policy_review",
-    "direction_claim_review",
+    "idea_claim_review",
     "experiment_claim_review",
 })
 LEGACY_REVIEW_KINDS = frozenset({"research_claim_review"})

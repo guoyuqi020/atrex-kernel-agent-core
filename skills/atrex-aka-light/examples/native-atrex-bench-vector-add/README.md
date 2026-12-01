@@ -83,7 +83,7 @@ SEARCH_PATCH=/path/to/search-schedule.json
 
 Set every required environment variable from the user's explicit selection; this example does not
 choose an Atrex-Bench path, GPU, Agent CLI, optimization mode, Agent boundary, or run length. The
-ordinary example explicitly uses one independent trajectory. Direction and Experiment annotations
+ordinary example explicitly uses one independent trajectory. Idea and Experiment annotations
 are disabled by default and are not launch questions. For Ultra, require `ULTRA_FRAMEWORK`; do not
 launch Ultra without the user's DSL choice. `light-sandbox` requires Linux/Bubblewrap; on native macOS the user must choose
 `light` or run the sandboxed profile inside Lima. The command below materializes the selected proc
@@ -232,7 +232,7 @@ recursively scanning the workspace or relying only on the launcher log.
 If the Agate worker token differs from `TARGET_PLATFORM`, add `--hardware WORKER_TOKEN`. Use the
 installed revision's `aka optimize --repo-root "$AKA_REPO" --help` before launch.
 The command explicitly runs one Campaign repeat with one independent trajectory, disables
-Direction and Experiment annotations, and uses the run length selected by the user; it does not use Light's pooled schedule
+Idea and Experiment annotations, and uses the run length selected by the user; it does not use Light's pooled schedule
 or a preselected smoke-test iteration count. `MAX_ITERS` counts Episode audit segments rather than
 Kernel versions. Advanced Research annotations and multi-trajectory search are separate opt-in
 configurations, not choices shown during this ordinary launch. A Performance/Ultra run with

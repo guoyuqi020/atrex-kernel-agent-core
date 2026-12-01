@@ -7,14 +7,19 @@ from aka.contracts.workspace import WorkspaceExclusion
 
 def runtime_resource_registry(campaign_root: Path, *, agate_tools, wiki: bool, research_modules=()):
     """Adapt shared contributions to Light's Agent-facing Runtime interface."""
+    from aka.contracts.agate_tools import normalize_agate_tools
     from aka.resources.contributions import selected_resources
     from aka.resources.plugins import PluginRegistry
     from aka.resources.runtime_measurement import scoped_measurement_skill
     from aka.resources.runtime_research import scoped_research_skill
 
+    agate_tools = normalize_agate_tools(agate_tools)
     resources, skills = selected_resources()
     # These are host/operator manuals, not the Session's callable interface.
-    excluded = ("aka-execution", "atrex-gpu-gateway") + (() if wiki else ("kernel-wiki",))
+    excluded = (("aka-execution", "atrex-gpu-gateway")
+                + (() if wiki else ("kernel-wiki",))
+                + (() if research_modules else ("runtime-records",))
+                + tuple(kind for kind in ("evaluate", "command") if kind not in agate_tools))
     selected = []
     for skill in skills:
         if skill.name in excluded:

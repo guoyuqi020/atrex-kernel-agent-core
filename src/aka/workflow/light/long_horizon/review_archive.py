@@ -223,8 +223,8 @@ def bound_review_usage_rows(
             }
 
     claim_results = [
-        *library.glob("direction_*/v*/result.json"),
-        *library.glob("direction_*/attempts/*/result.json"),
+        *library.glob("idea_*/v*/result.json"),
+        *library.glob("idea_*/attempts/*/result.json"),
         *library.glob("experiment_*/v*/result.json"),
         *library.glob("experiment_*/attempts/*/result.json"),
     ]
@@ -240,7 +240,7 @@ def bound_review_usage_rows(
         if lineage is not None and row_lineage != lineage:
             continue
         claim_type = result.get("claim_type")
-        if claim_type not in {"direction", "experiment"}:
+        if claim_type not in {"idea", "experiment"}:
             continue
         review = result.get("review")
         review = review if isinstance(review, Mapping) else {}

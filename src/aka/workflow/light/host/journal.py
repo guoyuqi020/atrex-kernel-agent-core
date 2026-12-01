@@ -32,20 +32,9 @@ from typing import Any
 
 from aka.agent.execution.home import open_private_directory
 
-from aka.workflow.light.host.direction_genealogy import (
-    RELATIONSHIP_FIELDS,
-    relationship_fields,
-    validate_relationship,
-)
-from aka.workflow.light.host.direction_lifecycle import (CLOSED_STATUSES as _CLOSED_STATUSES)
-from aka.workflow.light.host.direction_lifecycle import (CLOSURES as _CLOSURES)
-from aka.workflow.light.host.direction_lifecycle import (DIRECTION_ACTIONS as _DIRECTION_ACTIONS)
-from aka.workflow.light.host.direction_lifecycle import (DIRECTION_STATUS as _DIRECTION_STATUS)
-from aka.workflow.light.host.direction_lifecycle import (DIRECTION_REVISION_ACTION as _DIRECTION_REVISION_ACTION)
-from aka.workflow.light.host.direction_lifecycle import (advance_direction)
 from aka.workflow.light.host.errors import AgentRequestError, RuntimeStateError, field_error, require_fields
 from aka.workflow.light.host.identifiers import (
-    DIRECTION_ID_RE,
+    IDEA_ID_RE,
     EXPERIMENT_ID_RE,
     GATEWAY_RECORD_ID_RE,
     KERNEL_RECORD_ID_RE,
@@ -69,53 +58,37 @@ from aka.workflow.light.host.workspace import (
 from aka.agent.session_tail import read_regular_bytes
 from aka.workflow.light.research import ResearchStore
 
-DIRECTION_PROPOSAL_FIELDS = {
-    "action",
-    "name",
-    "change_scope",
-    "objective",
-    "applicability",
-    "expected_benefit",
-    "plan",
-}
-DIRECTION_PROPOSAL_OPTIONAL_FIELDS = {"stop_conditions"}
-DIRECTION_REVISION_FIELDS = DIRECTION_PROPOSAL_FIELDS | {"direction_id"}
-DIRECTION_REVISION_OPTIONAL_FIELDS = DIRECTION_PROPOSAL_OPTIONAL_FIELDS | {"analysis"}
-DIRECTION_CHANGE_SCOPES = {"incremental", "major_redesign"}
-DIRECTION_UPDATE_FIELDS = {"action", "direction_id"}
-DIRECTION_CLOSURE_FIELDS = DIRECTION_UPDATE_FIELDS | {"analysis"}
-DIRECTION_CLOSURE_OPTIONAL_FIELDS = {"reopen_condition", "supporting_experiment_ids"}
+IDEA_PROPOSAL_FIELDS = {"name", "content"}
+IDEA_DOCUMENT_NAMES = frozenset({"proposal.md", "spec.md", "design.md", "tasks.md"})
+IDEA_PROPOSAL_OPTIONAL_FIELDS = {"idea_id", "status", "gateway_record_ids", "documents", "base_revision"}
+IDEA_REVISION_FIELDS = {"idea_id"}
+IDEA_REVISION_OPTIONAL_FIELDS = IDEA_PROPOSAL_FIELDS | IDEA_PROPOSAL_OPTIONAL_FIELDS
+IDEA_CHANGE_SCOPES = {"incremental", "major_redesign"}
+IDEA_UPDATE_FIELDS = {"idea_id"}
+IDEA_CLOSURE_FIELDS = IDEA_UPDATE_FIELDS
+IDEA_CLOSURE_OPTIONAL_FIELDS = {"status"}
 _SHARED_GATEWAY_RECORD_REASONS = frozenset({
-    "visible_direction_reference",
+    "visible_idea_reference",
     "visible_experiment_reference",
     "passing_full_evaluate",
     "accepted_submission_full_evaluate",
     "lineage_winner_full_evaluate",
     "global_winner_full_evaluate",
 })
-EXPERIMENT_FIELDS = {"name", "intent", "interpretation"}
+EXPERIMENT_FIELDS = {"name", "content"}
 EXPERIMENT_OPTIONAL_FIELDS = {
     "experiment_id", "gateway_record_ids", "references", "implementation", "expectations", "next_step",
+    "intent", "interpretation",
 }
 EXPERIMENT_EXPECTATION_FIELDS = {"scope", "prediction", "observation", "assessment"}
 EXPERIMENT_EXPECTATION_ASSESSMENTS = frozenset({"met", "missed", "unresolved"})
-LEGACY_EXPERIMENT_FIELDS = {
-    "name", "hypothesis", "change", "analysis",
-}
-JOURNAL_MODULES = frozenset({"directions", "experiments"})
+JOURNAL_MODULES = frozenset({"ideas", "experiments"})
 HANDOFF_REASONS = frozenset({
-    "direction_terminal",
+    "idea_terminal",
     "cross_trajectory_share",
     "blocked",
 })
-_DIRECTION_PROJECTION_STATUSES = (
-    "proposed",
-    "in_progress",
-    "deferred",
-    "blocked",
-    "completed",
-    "abandoned",
-)
+_IDEA_PROJECTION_STATUSES = ("open", "paused", "closed")
 MAX_EXPERIMENT_REFERENCE_PATHS = 32
 MAX_EXPERIMENT_REFERENCE_FILES = 256
 MAX_EXPERIMENT_REFERENCE_DIRECTORIES = 256
@@ -134,11 +107,9 @@ _PRIVATE_REVIEW_KEYS = {
     _REVIEW_CLAIM_ID_KEY,
     _REVIEW_CLAIM_REVISION_KEY,
 }
-_ACTIVE_DIRECTION_EXPERIMENT_RUNTIME_ACTION = (
-    "Keep the Direction active unless its objective, planned variants, and stop "
-    "conditions are genuinely exhausted. Choose the next high-value candidate from its "
-    "remaining branches; a supported Experiment requires neither a mechanism proof nor "
-    "an immediate Direction revision."
+_ACTIVE_IDEA_EXPERIMENT_RUNTIME_ACTION = (
+    "The Experiment is recorded. Use its observations to choose the next useful attempt; "
+    "saving it does not close its Idea or require an immediate Idea revision."
 )
 
 
@@ -151,7 +122,7 @@ def _tool_modules(journal: Mapping[str, object]) -> tuple[str, ...]:
     """Return the immutable per-Episode Journal module selection."""
     raw = journal.get("tool_modules")
     if raw is None:
-        return ("directions", "experiments") if journal.get("research_records", True) else ()
+        return ("ideas", "experiments") if journal.get("research_records", True) else ()
     if (
         not isinstance(raw, list)
         or any(not isinstance(item, str) for item in raw)
@@ -347,11 +318,11 @@ def _module_enabled(journal: Mapping[str, object], module: str) -> bool:
 @dataclass(frozen=True)
 class _VisibleHistory:
     current: dict[str, Any]
-    directions: dict[str, dict[str, Any]]
+    ideas: dict[str, dict[str, Any]]
     statuses: dict[str, str]
     experiments: list[dict[str, Any]]
     experiments_by_id: dict[str, dict[str, Any]]
-    shared_direction_ids: frozenset[str]
+    shared_idea_ids: frozenset[str]
     shared_experiment_ids: frozenset[str]
     shared_queue: tuple[str, ...]
 
@@ -365,10 +336,18 @@ def _now() -> str:
 
 def _text(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > 16000:
-        field = {"Direction ID": "direction_id", "Experiment Direction ID": "direction_id",
+        field = {"Idea ID": "idea_id", "Experiment Idea ID": "idea_id",
                  "Experiment ID": "experiment_id"}.get(label, label.split()[-1])
         raise field_error(field, f"{label} must be non-empty text of at most 16000 characters")
     return value.strip()
+
+
+def _document_text(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise field_error("content", "Research document content must be nonempty Markdown")
+    if len(value.encode("utf-8")) > MAX_FILE_BYTES // 2:
+        raise field_error("content", "Research document exceeds the archive size limit")
+    return value
 
 
 def _text_list(value: object, label: str) -> list[str]:
@@ -387,10 +366,10 @@ def _text_list(value: object, label: str) -> list[str]:
 def _change_scope(value: object) -> str:
     if value == "local":  # Import old journals without exposing the ambiguous term.
         value = "incremental"
-    if not isinstance(value, str) or value not in DIRECTION_CHANGE_SCOPES:
+    if not isinstance(value, str) or value not in IDEA_CHANGE_SCOPES:
         raise field_error(
             "change_scope",
-            "Direction change_scope must be incremental or major_redesign",
+            "Idea change_scope must be incremental or major_redesign",
         )
     return value
 
@@ -416,7 +395,7 @@ def _shared_research(campaign_root: Path) -> dict[str, Any]:
             "revision": "",
             "through_epoch": 0,
             "research_catalog_through_sequence": 0,
-            "directions": {},
+            "ideas": {},
             "statuses": {},
             "experiments": [],
             "experiments_by_id": {},
@@ -435,7 +414,7 @@ def _shared_research(campaign_root: Path) -> dict[str, Any]:
         or value["through_epoch"] < 0
         or type(value.get("research_catalog_through_sequence", 0)) is not int
         or value.get("research_catalog_through_sequence", 0) < 0
-        or not isinstance(value.get("directions"), dict)
+        or not isinstance(value.get("ideas"), dict)
         or not isinstance(value.get("experiments"), list)
         or not isinstance(value.get("gateway_record_ids", []), list)
         or not isinstance(value.get("research_queue", []), list)
@@ -532,24 +511,24 @@ def _shared_research(campaign_root: Path) -> dict[str, Any]:
             raise RuntimeStateError(
                 "Shared lineage winner is not an accepted submission."
             )
-    directions: dict[str, dict[str, Any]] = {}
+    ideas: dict[str, dict[str, Any]] = {}
     statuses: dict[str, str] = {}
-    for direction_id, raw in value["directions"].items():
+    for idea_id, raw in value["ideas"].items():
         if (
-            not isinstance(direction_id, str)
-            or DIRECTION_ID_RE.fullmatch(direction_id) is None
+            not isinstance(idea_id, str)
+            or IDEA_ID_RE.fullmatch(idea_id) is None
             or not isinstance(raw, dict)
-            or raw.get("direction_id") != direction_id
-            or raw.get("status") not in set(_DIRECTION_STATUS.values())
+            or raw.get("idea_id") != idea_id
+            or raw.get("status") not in {"open", "paused", "closed"}
         ):
-            raise RuntimeStateError("Shared Epoch Direction evidence is invalid.")
+            raise RuntimeStateError("Shared Epoch Idea evidence is invalid.")
         item = deepcopy(raw)
         if "objective" not in item and isinstance(item.get("hypothesis"), str):
             item["objective"] = item["hypothesis"]
         item.pop("hypothesis", None)
         item.pop("hypothesis_status", None)
-        directions[direction_id] = item
-        statuses[direction_id] = raw["status"]
+        ideas[idea_id] = item
+        statuses[idea_id] = raw["status"]
     experiments: list[dict[str, Any]] = []
     experiments_by_id: dict[str, dict[str, Any]] = {}
     for raw in value["experiments"]:
@@ -565,7 +544,7 @@ def _shared_research(campaign_root: Path) -> dict[str, Any]:
         experiments_by_id[experiment_id] = item
     return {
         **value,
-        "directions": directions,
+        "ideas": ideas,
         "statuses": statuses,
         "experiments": experiments,
         "experiments_by_id": experiments_by_id,
@@ -585,9 +564,9 @@ def _shared_queue(value: Mapping[str, object]) -> list[str]:
     if (
         not isinstance(queue, list)
         or len(set(queue)) != len(queue)
-        or any(not isinstance(item, str) or DIRECTION_ID_RE.fullmatch(item) is None for item in queue)
+        or any(not isinstance(item, str) or IDEA_ID_RE.fullmatch(item) is None for item in queue)
     ):
-        raise RuntimeStateError("Shared Epoch Direction queue is invalid.")
+        raise RuntimeStateError("Shared Epoch Idea queue is invalid.")
     return list(queue)
 
 
@@ -596,12 +575,12 @@ def research_projection(current: Path, campaign_root: Path) -> dict[str, Any]:
     history = _visible_history(current, campaign_root)
     if not history.current.get("finalized_at"):
         raise RuntimeStateError("Only finalized Runtime Episode state may cross an Epoch barrier.")
-    directions = {
+    ideas = {
         key: deepcopy(value)
-        for key, value in _direction_views(current, campaign_root, history=history).items()
+        for key, value in _idea_views(current, campaign_root, history=history).items()
     }
     experiments = _visible_experiments(current, campaign_root, history=history)
-    return {"directions": directions, "experiments": experiments}
+    return {"ideas": ideas, "experiments": experiments}
 
 
 def _visible_history(
@@ -621,33 +600,33 @@ def _visible_history(
         # Current Light keeps research authority in the central append-only
         # Research Store. The caller-owned mapping is one bounded validation
         # snapshot and is never persisted as a second authority.
-        raw_directions = central.get("directions", {})
-        raw_directions = (
-            raw_directions if isinstance(raw_directions, Mapping) else {}
+        raw_ideas = central.get("ideas", {})
+        raw_ideas = (
+            raw_ideas if isinstance(raw_ideas, Mapping) else {}
         )
         raw_queue = central.get("queue", [])
         queue = raw_queue if isinstance(raw_queue, list) else []
-        ordered_direction_ids: list[str] = []
-        seen_direction_ids: set[str] = set()
-        for direction_id in queue:
+        ordered_idea_ids: list[str] = []
+        seen_idea_ids: set[str] = set()
+        for idea_id in queue:
             if (
-                isinstance(direction_id, str)
-                and isinstance(raw_directions.get(direction_id), Mapping)
-                and direction_id not in seen_direction_ids
+                isinstance(idea_id, str)
+                and isinstance(raw_ideas.get(idea_id), Mapping)
+                and idea_id not in seen_idea_ids
             ):
-                ordered_direction_ids.append(direction_id)
-                seen_direction_ids.add(direction_id)
-        for direction_id, direction in raw_directions.items():
+                ordered_idea_ids.append(idea_id)
+                seen_idea_ids.add(idea_id)
+        for idea_id, idea in raw_ideas.items():
             if (
-                isinstance(direction_id, str)
-                and isinstance(direction, Mapping)
-                and direction_id not in seen_direction_ids
+                isinstance(idea_id, str)
+                and isinstance(idea, Mapping)
+                and idea_id not in seen_idea_ids
             ):
-                ordered_direction_ids.append(direction_id)
-                seen_direction_ids.add(direction_id)
-        local_directions = {
-            direction_id: deepcopy(raw_directions[direction_id])
-            for direction_id in ordered_direction_ids
+                ordered_idea_ids.append(idea_id)
+                seen_idea_ids.add(idea_id)
+        local_ideas = {
+            idea_id: deepcopy(raw_ideas[idea_id])
+            for idea_id in ordered_idea_ids
         }
         local_experiments = {
             key: deepcopy(value)
@@ -655,20 +634,20 @@ def _visible_history(
             if isinstance(key, str) and isinstance(value, Mapping)
         }
         shared = _shared_research(campaign_root)
-        directions = {
-            key: deepcopy(value) for key, value in shared["directions"].items()
+        ideas = {
+            key: deepcopy(value) for key, value in shared["ideas"].items()
         }
-        directions.update(local_directions)
+        ideas.update(local_ideas)
         experiments_by_id = {
             key: deepcopy(value)
             for key, value in shared["experiments_by_id"].items()
         }
         experiments_by_id.update(local_experiments)
-        shared_direction_ids = {
-            key for key in shared["directions"] if key not in local_directions
+        shared_idea_ids = {
+            key for key in shared["ideas"] if key not in local_ideas
         } | {
             key
-            for key, value in local_directions.items()
+            for key, value in local_ideas.items()
             if value.get("access") == "peer_read_only"
         }
         shared_experiment_ids = {
@@ -680,164 +659,50 @@ def _visible_history(
         }
         return _VisibleHistory(
             current=current_value,
-            directions=directions,
+            ideas=ideas,
             statuses={
                 key: str(value.get("status"))
-                for key, value in directions.items()
+                for key, value in ideas.items()
             },
             experiments=list(experiments_by_id.values()),
             experiments_by_id=experiments_by_id,
-            shared_direction_ids=frozenset(shared_direction_ids),
+            shared_idea_ids=frozenset(shared_idea_ids),
             shared_experiment_ids=frozenset(shared_experiment_ids),
             shared_queue=tuple(_shared_queue(shared)),
         )
     raise RuntimeStateError("Research mutation requires a central Research Store snapshot")
 
 
-def _editable_direction(
-    views: MutableMapping[str, dict[str, Any]], direction_id: str
+def _editable_idea(
+    views: MutableMapping[str, dict[str, Any]], idea_id: str
 ) -> dict[str, Any]:
-    if isinstance(views, ChainMap) and direction_id not in views.maps[0]:
-        views[direction_id] = deepcopy(views[direction_id])
-    return views[direction_id]
+    if isinstance(views, ChainMap) and idea_id not in views.maps[0]:
+        views[idea_id] = deepcopy(views[idea_id])
+    return views[idea_id]
 
 
-def _apply_direction_events(
+def _apply_idea_events(
     views: MutableMapping[str, dict[str, Any]], statuses: MutableMapping[str, str],
-    journal: dict[str, Any],
-    *,
-    ignored_active_ids: set[str] | frozenset[str] = frozenset(),
+    journal: dict[str, Any], *, ignored_active_ids=frozenset(),
 ) -> None:
-    lifecycle_statuses = dict(statuses)
-    for direction_id in ignored_active_ids:
-        if lifecycle_statuses.get(direction_id) == "in_progress":
-            lifecycle_statuses[direction_id] = "deferred"
-    for event in journal["direction_events"]:
+    """Replay immutable document snapshots; status is a reversible annotation."""
+    for event in journal["idea_events"]:
         if not isinstance(event, dict):
-            raise RuntimeStateError("Private Runtime Episode state contains an invalid Direction event")
-        direction_id = event.get("direction_id")
-        action = event.get("action")
-        try:
-            advance_direction(lifecycle_statuses, direction_id, action)
-            statuses[direction_id] = lifecycle_statuses[direction_id]
-            if action in {"propose", _DIRECTION_REVISION_ACTION}:
-                for field in ("name", "recorded_at"):
-                    _text(event.get(field), f"Direction {field}")
-                objective = event.get("objective", event.get("hypothesis"))
-                _text(objective, "Direction objective")
-                scope = event.get("change_scope", "unspecified")
-                if scope != "unspecified":
-                    scope = _change_scope(scope)
-                _text_list(event.get("plan"), "Direction plan")
-                _text_list(event.get("stop_conditions", []), "Direction stop_conditions")
-                # Required for new proposals; optional while replaying older
-                # finalized Journals so Runtime does not invent prior claims.
-                if "applicability" in event:
-                    _text(event.get("applicability"), "Direction applicability")
-                if "expected_benefit" in event:
-                    _text(event.get("expected_benefit"), "Direction expected_benefit")
-                # Keep finalized Journals from the former, more repetitive
-                # proposal contract readable without requiring new proposals
-                # to reproduce the same claim in three fields.
-                if "rationale" in event:
-                    _text(event.get("rationale"), "Direction rationale")
-                if "success_criteria" in event:
-                    _text_list(event.get("success_criteria"), "Direction success_criteria")
-                if "analysis" in event:
-                    _text(event["analysis"], "Direction analysis")
-                revision = event.get("revision", 0)
-                if type(revision) is not int or revision < 0:
-                    raise ValueError("Direction revision must be a non-negative integer")
-            _text_list(event.get("supporting_experiment_ids", []), "supporting_experiment_ids")
-            _text_list(event.get("gateway_record_ids", []), "gateway_record_ids")
-        except ValueError as error:
-            raise RuntimeStateError(
-                f"Invalid Direction history in Episode {journal['episode']}: {error}"
-            ) from error
-        if action == "propose":
-            direction = {
-                "direction_id": direction_id,
-                "revision": event.get("revision", 0),
-                "name": event["name"],
-                "change_scope": scope,
-                "objective": objective,
-                **(
-                    {"applicability": event["applicability"]}
-                    if "applicability" in event else {}
-                ),
-                **(
-                    {"expected_benefit": event["expected_benefit"]}
-                    if "expected_benefit" in event else {}
-                ),
-                "plan": event["plan"],
-                "stop_conditions": event.get("stop_conditions", []),
-                "status": "proposed",
-                "analysis": None,
-                "recorded_at": event["recorded_at"],
-                "supporting_experiment_ids": [],
-                "gateway_record_ids": list(event.get("gateway_record_ids", [])),
-                "reopen_condition": None,
-                **_durable_review_fields(event),
-                **relationship_fields(event),
-            }
-            # Legacy fields remain visible on legacy Directions; they are not
-            # invented for the compact contract.
-            for field in ("rationale", "success_criteria"):
-                if field in event:
-                    direction[field] = event[field]
-            views[direction_id] = direction
-        elif action == _DIRECTION_REVISION_ACTION and direction_id in views:
-            direction = _editable_direction(views, direction_id)
-            for field in (
-                "name",
-                "objective",
-                "applicability",
-                "expected_benefit",
-                "plan",
-                "stop_conditions",
-            ):
-                direction[field] = deepcopy(
-                    event.get("objective", event.get("hypothesis"))
-                    if field == "objective" else event[field]
-                )
-            if "analysis" in event:
-                direction["analysis"] = event["analysis"]
-            direction["change_scope"] = _change_scope(event["change_scope"])
-            direction["revision"] = event["revision"]
-            direction["updated_at"] = event["recorded_at"]
-            if "gateway_record_ids" in event:
-                direction["gateway_record_ids"] = list(
-                    event["gateway_record_ids"]
-                )
-            direction.update(_durable_review_fields(event))
-        elif direction_id in views:
-            direction = _editable_direction(views, direction_id)
-            previous_revision = direction.get("revision", 0)
-            revision = event.get(
-                "revision",
-                previous_revision + 1
-                if type(previous_revision) is int and previous_revision >= 0
-                else None,
-            )
-            if type(revision) is not int or revision < 1:
-                raise RuntimeStateError(
-                    "Direction state has an invalid revision"
-                )
-            direction["revision"] = revision
-            direction["status"] = _DIRECTION_STATUS[action]
-            direction["analysis"] = event.get("analysis")
-            direction["updated_at"] = event.get("recorded_at")
-            direction["reopen_condition"] = event.get("reopen_condition")
-            support = event.get("supporting_experiment_ids", [])
-            direction["supporting_experiment_ids"] = (
-                list(support) if action in _CLOSURES else []
-            )
-            if action in _CLOSURES and "gateway_record_ids" in event:
-                direction["gateway_record_ids"] = list(event["gateway_record_ids"])
-            direction.update(_durable_review_fields(event))
+            raise RuntimeStateError("Invalid Idea document history")
+        identity = event.get("idea_id")
+        if not isinstance(identity, str) or IDEA_ID_RE.fullmatch(identity) is None:
+            raise RuntimeStateError("Invalid Idea identity")
+        if event.get("status") not in {"open", "paused", "closed"}:
+            raise RuntimeStateError("Invalid Idea document status")
+        view = deepcopy(dict(views.get(identity, {})))
+        view.update(deepcopy(event))
+        view.pop("idea_event_id", None)
+        view.pop("action", None)
+        views[identity] = view
+        statuses[identity] = str(view["status"])
 
 
-def _direction_state(
+def _idea_state(
     current: dict[str, Any],
     campaign_root: Path,
     *,
@@ -845,24 +710,24 @@ def _direction_state(
 ) -> tuple[ChainMap[str, dict[str, Any]], ChainMap[str, str]]:
     if history is None:
         history = _visible_history(current, campaign_root)
-    views: ChainMap[str, dict[str, Any]] = ChainMap({}, history.directions)
+    views: ChainMap[str, dict[str, Any]] = ChainMap({}, history.ideas)
     statuses: ChainMap[str, str] = ChainMap({}, history.statuses)
-    _apply_direction_events(
+    _apply_idea_events(
         views,
         statuses,
         history.current,
-        ignored_active_ids=frozenset(history.shared_direction_ids),
+        ignored_active_ids=frozenset(history.shared_idea_ids),
     )
     return views, statuses
 
 
-def _direction_views(
+def _idea_views(
     current: dict[str, Any],
     campaign_root: Path,
     *,
     history: _VisibleHistory | None = None,
 ) -> Mapping[str, dict[str, Any]]:
-    return _direction_state(current, campaign_root, history=history)[0]
+    return _idea_state(current, campaign_root, history=history)[0]
 
 
 def _visible_experiments(
@@ -874,7 +739,7 @@ def _visible_experiments(
     if history is None:
         history = _visible_history(current, campaign_root)
     # Cached history snapshots live for the Supervisor process lifetime. Keep
-    # their nested Experiment payloads private from callers just as Direction
+    # their nested Experiment payloads private from callers just as Idea
     # loads do; list construction is already proportional to the output size.
     values = [deepcopy(item) for item in history.experiments]
     positions = {item["experiment_id"]: index for index, item in enumerate(values)}
@@ -893,9 +758,9 @@ def _visible_experiments(
     return values
 
 
-def _public_direction(direction: Mapping[str, object]) -> dict[str, Any]:
-    """Return the complete decision-useful Direction workspace projection."""
-    visible = deepcopy(dict(direction))
+def _public_idea(idea: Mapping[str, object]) -> dict[str, Any]:
+    """Return the complete decision-useful Idea workspace projection."""
+    visible = deepcopy(dict(idea))
     if "objective" not in visible and isinstance(visible.get("hypothesis"), str):
         # Read old finalized Journals without preserving the retired
         # single-hypothesis contract in the Agent workspace.
@@ -977,8 +842,8 @@ def _catalog_claim_event(event: Mapping[str, object]) -> tuple[str, dict[str, An
     kind = event.get("type")
     payload = event.get("payload")
     payload = payload if isinstance(payload, Mapping) else {}
-    if kind == "direction.observed" and isinstance(payload.get("direction"), Mapping):
-        return "directions", deepcopy(dict(payload["direction"]))
+    if kind == "idea.observed" and isinstance(payload.get("idea"), Mapping):
+        return "ideas", deepcopy(dict(payload["idea"]))
     if kind == "experiment.observed" and isinstance(payload.get("experiment"), Mapping):
         return "experiments", deepcopy(dict(payload["experiment"]))
     return None
@@ -1024,11 +889,10 @@ def _catalog_claim_version(
 ) -> int:
     """Return the stable Agent-visible version number at a catalog position.
 
-    Directions and Experiments are reviewed on first submission and start at
-    immutable ``v1``. Lifecycle-only Direction updates retain their prior review
-    and create the next version. Historical unreviewed drafts remain ``v0``.
+    Every saved document starts at immutable ``v1``. Review quality and status
+    do not affect version numbering.
     """
-    identity_field = "direction_id" if claim_type == "directions" else "experiment_id"
+    identity_field = "idea_id" if claim_type == "ideas" else "experiment_id"
     version = 0
     for event in events:
         sequence = event.get("sequence")
@@ -1038,10 +902,6 @@ def _catalog_claim_version(
         if claim is None or claim[0] != claim_type:
             continue
         if claim[1].get(identity_field) != claim_id:
-            continue
-        if claim_type == "directions" and canonical_review_quality(
-            claim[1].get("claim_review_quality", claim[1].get("review_quality"))
-        ) == "review_not_requested" and claim[1].get("review_skipped") is not True:
             continue
         version += 1
     return version
@@ -1060,17 +920,12 @@ def _catalog_versions_by_sequence(
             continue
         claim_type, value = claim
         identity_field = (
-            "direction_id" if claim_type == "directions" else "experiment_id"
+            "idea_id" if claim_type == "ideas" else "experiment_id"
         )
         claim_id = value.get(identity_field)
         if not isinstance(claim_id, str):
             continue
         key = (claim_type, claim_id)
-        if claim_type == "directions" and canonical_review_quality(
-            value.get("claim_review_quality", value.get("review_quality"))
-        ) == "review_not_requested" and value.get("review_skipped") is not True:
-            result[sequence] = 0
-            continue
         reviewed_counts[key] = reviewed_counts.get(key, 0) + 1
         result[sequence] = reviewed_counts[key]
     return result
@@ -1223,8 +1078,8 @@ def _prune_managed_projection(
 
 
 def _retire_legacy_research_projection(workspace: Path) -> None:
-    """Remove superseded top-level Direction/Experiment convenience views."""
-    for name in ("directions", "experiments"):
+    """Remove superseded top-level Idea/Experiment convenience views."""
+    for name in ("ideas", "experiments"):
         root = workspace / name
         _prune_managed_projection(root, frozenset())
         try:
@@ -1264,7 +1119,7 @@ def _catalog_version_entries(
             continue
         claim_type, value = claim
         identity_field = (
-            "direction_id" if claim_type == "directions" else "experiment_id"
+            "idea_id" if claim_type == "ideas" else "experiment_id"
         )
         claim_id = value.get(identity_field)
         if not isinstance(claim_id, str):
@@ -1285,8 +1140,8 @@ def _catalog_version_entries(
             f"T{owner}" if type(owner) is int and owner > 0 else "unknown",
         )
         public = (
-            _public_direction(value)
-            if claim_type == "directions"
+            _public_idea(value)
+            if claim_type == "ideas"
             else _public_experiment(value)
         )
         sequence = int(event["sequence"])
@@ -1295,12 +1150,7 @@ def _catalog_version_entries(
             raise RuntimeStateError(
                 "Central Research Catalog contains an invalid claim version"
             )
-        version_root = (
-            Path("research-library")
-            / claim_type
-            / claim_id
-            / f"v{version}"
-        )
+        version_root = _research_version_root(claim_type, claim_id, version, public)
         reference_payloads: dict[str, bytes] = {}
         reference_directories: set[str] = set()
         if claim_type == "experiments" and value.get("references"):
@@ -1320,7 +1170,7 @@ def _catalog_version_entries(
                 reference_payloads[relative_path] = data
             for relative in manifest["directories"]:
                 reference_directories.add((reference_root / relative).as_posix())
-        claim_filename = "direction.json" if claim_type == "directions" else "experiment.json"
+        claim_filename = "idea.json" if claim_type == "ideas" else "experiment.json"
         claim_path = (version_root / claim_filename).as_posix()
         versions[(claim_type, claim_id, version)] = (
             claim_path,
@@ -1332,57 +1182,73 @@ def _catalog_version_entries(
 
 
 
-def _direction_attempt_views(versions) -> dict[str, bytes]:
-    """Derive histories exclusively from the supplied visibility snapshot.
+def _research_version_root(kind, identity, version, value):
+    root = Path("research-library")
+    if kind == "experiments" and value.get("idea_id"):
+        root = root / "ideas" / str(value["idea_id"])
+    return root / kind / identity / f"v{version}"
 
-    One row per expectation, one latest visible version per Experiment. Review
-    eligibility and Direction supporting IDs do not filter investigative history.
+
+def _research_document_path(claim_path, value):
+    path = Path(claim_path)
+    return path.with_name("proposal.md") if value.get("documents") else path.with_suffix(".md")
+
+
+def _idea_attempt_views(versions) -> dict[str, bytes]:
+    """Build navigation indexes from only the supplied visible versions.
+
+    One row per identity, with numeric latest-version selection. No content,
+    Review or success filtering; unassociated Experiments belong in the index.
     """
     latest = {}
     for (kind, identity, version), entry in sorted(versions.items()):
         latest[(kind, identity)] = (version, entry[1])
 
     def cell(value):
-        if value is None or value == "":
-            return "Not recorded"
-        value = str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        return " ".join(value.split()).replace("|", "&#124;").replace("`", "&#96;")
+        value = str(value or "Untitled")
+        value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        for character in ("|", "`", "[", "]", "*", "_", "\\"):
+            value = value.replace(character, f"&#{ord(character)};")
+        return " ".join(value.split())
 
+    def rendered(lines):
+        return ("\n".join(lines) + "\n").encode()
+
+    index = ["# Research library", "",
+             "Read-only index of visible Ideas and unassociated attempts. Linked attempts are indexed under their Idea. "
+             "Each link opens the latest visible version; read its document and sibling JSON metadata "
+             "before editing a scratch copy. Earlier versions retain their original archived locations.", "",
+             "| Type | ID | Title | Latest version | Document |",
+             "| --- | --- | --- | --- | --- |"]
     views = {}
-    for (kind, identity), (_, direction) in sorted(latest.items()):
-        if kind != "directions":
+    for (kind, identity), (version, document) in sorted(latest.items()):
+        singular = "idea" if kind == "ideas" else "experiment"
+        root = _research_version_root(kind, identity, version, document)
+        link = _research_document_path(root / f"{singular}.json", document).relative_to("research-library").as_posix()
+        if kind == "experiments" and document.get("idea_id") and ("ideas", document["idea_id"]) in latest:
             continue
-        lines = [f"# Attempts: {cell(direction.get('name', identity))}", "",
-                 "Latest visible version of every linked Experiment, including failed and unresolved attempts. "
-                 "Historical versions remain in the Experiment directories. Predictions may be retrospective; "
-                 "this view does not establish when they were recorded or infer that an idea is ruled out.", "",
-                 "| Attempt | Method / difference | Scope and prediction | Observation | Assessment | Prediction origin | Explicitly unresolved | Interpretation | Next action | Reason |",
-                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        attempt_link = f" · [Attempts](ideas/{identity}/attempts.md)" if kind == "ideas" else ""
+        index.append(f"| {singular.capitalize()} | `{identity}` | {cell(document.get('name'))} | v{version} | [Open]({link}){attempt_link} |")
+        if kind != "ideas":
+            continue
+        lines = [f"# Attempts: {cell(document.get('name', identity))}", "",
+                 "Read-only index of every linked visible Experiment, including failed and unresolved attempts. "
+                 "Open a document for its findings and evidence; this index does not summarize or judge them.", "",
+                 "| Experiment ID | Title | Latest version | Document |",
+                 "| --- | --- | --- | --- |"]
         count = 0
-        for (experiment_kind, experiment_id), (version, experiment) in sorted(latest.items()):
-            if experiment_kind != "experiments" or experiment.get("direction_id") != identity:
+        for (experiment_kind, experiment_id), (experiment_version, experiment) in sorted(latest.items()):
+            if experiment_kind != "experiments" or experiment.get("idea_id") != identity:
                 continue
             count += 1
-            link = f"../../experiments/{experiment_id}/v{version}/experiment.json"
-            attempt = f"[{cell(experiment_id)} v{version}]({link}): {cell(experiment.get('name'))}"
-            expectations = experiment.get("expectations") or [{}]
-            for expectation in expectations:
-                assessment = expectation.get("assessment")
-                prediction = expectation.get("prediction")
-                scope = expectation.get("scope")
-                unresolved = prediction if assessment == "unresolved" else (
-                    "Not recorded" if not expectation else "Not marked unresolved")
-                row = [attempt, cell(experiment.get("implementation")),
-                       cell(f"{scope}: {prediction}" if scope and prediction else prediction),
-                       cell(expectation.get("observation")), cell(assessment),
-                       cell(expectation.get("prediction_origin", "retrospective")), cell(unresolved),
-                       cell(experiment.get("interpretation")),
-                       cell((experiment.get("next_step") or {}).get("action")),
-                       cell((experiment.get("next_step") or {}).get("reason"))]
-                lines.append("| " + " | ".join(row) + " |")
+            link = f"experiments/{experiment_id}/v{experiment_version}/experiment.md"
+            lines.append(f"| `{experiment_id}` | {cell(experiment.get('name'))} | v{experiment_version} | [Open]({link}) |")
         if not count:
             lines.extend(["", "No linked Experiments are visible yet."])
-        views[f"research-library/directions/{identity}/attempts.md"] = ("\n".join(lines) + "\n").encode()
+        views[f"research-library/ideas/{identity}/attempts.md"] = rendered(lines)
+    if not latest:
+        index.extend(["", "No research documents are visible yet."])
+    views["research-library/index.md"] = rendered(index)
     return views
 
 
@@ -1420,12 +1286,13 @@ def _publish_research_library_tree(
             expected_files.add(
                 Path(relative_path).relative_to("research-library").as_posix()
             )
-        claim_data = _projection_json(public)
+        metadata = {key: value for key, value in public.items() if key not in {"content", "documents"}}
+        if public.get("documents"):
+            metadata["document_files"] = sorted(public["documents"])
+        claim_data = _projection_json(metadata)
         target_claim_path = target(claim_path)
         absolute_claim_path = root / target_claim_path
-        if canonical and absolute_claim_path.exists() and not (
-            claim_type == "directions" and version == 0
-        ):
+        if canonical and absolute_claim_path.exists():
             existing = read_regular_bytes(absolute_claim_path, limit=MAX_FILE_BYTES + 1)
             if existing != claim_data:
                 raise RuntimeStateError(
@@ -1433,6 +1300,17 @@ def _publish_research_library_tree(
                 )
         publish_if_changed(root, target_claim_path.as_posix(), claim_data)
         expected_files.add(Path(claim_path).relative_to("research-library").as_posix())
+        documents = public.get("documents") or {Path(claim_path).with_suffix(".md").name:
+            str(public.get("content") or public.get("analysis") or public.get("interpretation") or "")}
+        for name, document in documents.items():
+            document_path = Path(claim_path).with_name(name)
+            document_data = document.encode()
+            document_target = root / target(document_path)
+            if canonical and document_target.exists() and document_target.read_bytes() != document_data:
+                raise RuntimeStateError(f"Immutable research document changed: {document_path}")
+            publish_if_changed(root, target(document_path).as_posix(), document_data)
+            expected_files.add(document_path.relative_to("research-library").as_posix())
+
         if canonical and claim_type == "experiments" and public.get("references"):
             reference_manifest = Path(claim_path).parent / ".references.json"
             if (root / target(reference_manifest)).is_file():
@@ -1440,7 +1318,7 @@ def _publish_research_library_tree(
                     reference_manifest.relative_to("research-library").as_posix()
                 )
     if not canonical:
-        for relative_path, data in _direction_attempt_views(versions).items():
+        for relative_path, data in _idea_attempt_views(versions).items():
             publish_if_changed(root, relative_path, data)
             expected_files.add(Path(relative_path).relative_to("research-library").as_posix())
         _prune_managed_projection(
@@ -1514,7 +1392,7 @@ def project_campaign_research_library(
     # rewrite before the next Epoch boundary.
     for key, entry in list(visible_versions.items()):
         claim_type, _claim_id, version = key
-        if claim_type == "directions" and version == 0:
+        if claim_type == "ideas" and version == 0:
             continue
         claim_path, projected, references, directories = entry
         canonical_path = library_root / Path(claim_path).relative_to(
@@ -1522,6 +1400,17 @@ def project_campaign_research_library(
         )
         try:
             canonical_public = read_json(canonical_path, limit=MAX_FILE_BYTES)
+            document_files = canonical_public.pop("document_files", None)
+            if document_files:
+                if set(document_files) - IDEA_DOCUMENT_NAMES or "proposal.md" not in document_files:
+                    raise ValueError("Invalid archived Idea document names")
+                canonical_public["documents"] = {name: read_regular_bytes(
+                    canonical_path.with_name(name), limit=MAX_FILE_BYTES).decode("utf-8")
+                    for name in document_files}
+                canonical_content = canonical_public["documents"]["proposal.md"]
+            else:
+                canonical_content = read_regular_bytes(
+                    canonical_path.with_suffix(".md"), limit=MAX_FILE_BYTES).decode("utf-8")
         except (FileNotFoundError, OSError, ValueError) as error:
             raise RuntimeStateError(
                 f"Canonical Research Library version is unavailable: {claim_path}"
@@ -1530,6 +1419,9 @@ def project_campaign_research_library(
             raise RuntimeStateError(
                 f"Canonical Research Library version is invalid: {claim_path}"
             )
+        # Reconstruct the in-memory view from the exact same visible version's
+        # metadata and body. JSON on disk never duplicates the Markdown content.
+        canonical_public["content"] = canonical_content
         access = projected.get("access")
         if isinstance(access, str):
             canonical_public["access"] = access
@@ -1546,7 +1438,7 @@ def project_campaign_research_library(
     )
     counts = {
         claim_type: sum(1 for key in visible_versions if key[0] == claim_type)
-        for claim_type in ("directions", "experiments")
+        for claim_type in ("ideas", "experiments")
     }
     _retire_legacy_research_projection(workspace)
     manifest = {
@@ -1582,7 +1474,7 @@ def publish_catalog_shared_research(
         synchronization=synchronization,
         peer_through_sequence=peer_through_sequence,
     )
-    directions: dict[str, dict[str, Any]] = {}
+    ideas: dict[str, dict[str, Any]] = {}
     experiments: dict[str, dict[str, Any]] = {}
     for event in events:
         origin = event.get("origin")
@@ -1593,14 +1485,14 @@ def publish_catalog_shared_research(
         if claim is None:
             continue
         claim_type, value = claim
-        if claim_type == "directions":
-            direction_id = value.get("direction_id")
-            if not isinstance(direction_id, str):
-                raise RuntimeStateError("Central Direction has an invalid identity")
+        if claim_type == "ideas":
+            idea_id = value.get("idea_id")
+            if not isinstance(idea_id, str):
+                raise RuntimeStateError("Central Idea has an invalid identity")
             value["owner_lineage"] = f"T{owner}"
-            if value.get("status") == "in_progress":
+            if value.get("status") == "open":
                 value["owner"] = f"T{owner}"
-            directions[direction_id] = value
+            ideas[idea_id] = value
         else:
             experiment_id = value.get("experiment_id")
             if not isinstance(experiment_id, str):
@@ -1611,15 +1503,15 @@ def publish_catalog_shared_research(
     # untouched and let the next publication retry after the read is repaired.
     previous = _shared_research(research_root)
     queue = [
-        direction_id
-        for direction_id in previous.get("research_queue", [])
-        if direction_id in directions
+        idea_id
+        for idea_id in previous.get("research_queue", [])
+        if idea_id in ideas
     ]
     queue.extend(
-        direction_id
-        for direction_id, direction in directions.items()
-        if direction.get("status") in {"proposed", "in_progress", "deferred", "blocked"}
-        and direction_id not in queue
+        idea_id
+        for idea_id, idea in ideas.items()
+        if idea.get("status") in {"open", "paused"}
+        and idea_id not in queue
     )
     previous_reasons = previous.get("gateway_record_reasons", {})
     persistent_record_reasons = {
@@ -1644,8 +1536,8 @@ def publish_catalog_shared_research(
             if isinstance(record_id, str):
                 record_reasons.setdefault(record_id, reason)
 
-    for direction in directions.values():
-        share_claim_records(direction, "visible_direction_reference")
+    for idea in ideas.values():
+        share_claim_records(idea, "visible_idea_reference")
     for experiment in experiments.values():
         share_claim_records(experiment, "visible_experiment_reference")
 
@@ -1743,7 +1635,7 @@ def publish_catalog_shared_research(
     value = {
         "schema_version": 1,
         "revision": evidence_digest({
-            "directions": directions,
+            "ideas": ideas,
             "experiments": experiments,
             "gateway_record_reasons": record_reasons,
             "synchronization": synchronization,
@@ -1755,7 +1647,7 @@ def publish_catalog_shared_research(
             if synchronization == "synchronous" and type(peer_through_sequence) is int
             else _latest_sequence
         ),
-        "directions": directions,
+        "ideas": ideas,
         "experiments": [experiments[key] for key in sorted(experiments)],
         "gateway_record_ids": sorted(record_reasons),
         "gateway_record_reasons": record_reasons,
@@ -2515,7 +2407,7 @@ def _mutable_journal(
 ) -> dict[str, Any]:
     journal = source
     if module is not None and not _module_enabled(journal, module):
-        label = "Direction" if module == "directions" else "Experiment"
+        label = "Idea" if module == "ideas" else "Experiment"
         raise AgentRequestError(
             f"{label} recording is disabled for this Episode",
             code=f"{module}_disabled",
@@ -2530,7 +2422,7 @@ def _mutable_journal(
             code="journal_finalized",
             repairable=False,
             next_action=(
-                "This Episode has already submitted its report. Do not add more research records."
+                "This Runtime binding has ended; continue using the active Session binding."
             ),
         )
     return journal
@@ -2539,334 +2431,77 @@ def _mutable_journal(
 def _append_event(
     state: dict[str, Any], campaign_root: Path, event: dict[str, Any]
 ) -> None:
-    journal = _mutable_journal(state, "directions")
-    events = journal["direction_events"]
+    journal = _mutable_journal(state, "ideas")
+    events = journal["idea_events"]
     events.append(event)
     _save_journal(state, campaign_root, journal)
 
 
-def update_direction(
-    path: dict[str, Any],
-    campaign_root: Path,
-    request: Mapping[str, object],
-    *,
+def update_idea(
+    path: dict[str, Any], campaign_root: Path, request: Mapping[str, object], *,
     measurement_root: Path | None = None,
     review_claim: Callable[[str, Mapping[str, object]], dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    current = _mutable_journal(path, "directions")
-    experiments_enabled = _module_enabled(current, "experiments")
+    """Publish an owner-edited research document without lifecycle gates."""
+    _mutable_journal(path, "ideas")
     value = dict(request)
-    action = value.get("action")
     history = _visible_history(path, campaign_root)
-    views, statuses = _direction_state(path, campaign_root, history=history)
-    if action == "propose":
-        relationship_fields = (
-            RELATIONSHIP_FIELDS
-            if experiments_enabled
-            else RELATIONSHIP_FIELDS - {"derived_from_experiment_ids"}
-        )
-        proposal_optional = DIRECTION_PROPOSAL_OPTIONAL_FIELDS | relationship_fields
-        if not experiments_enabled:
-            proposal_optional = proposal_optional | {"gateway_record_ids"}
-        require_fields(
-            value,
-            DIRECTION_PROPOSAL_FIELDS,
-            optional=proposal_optional,
-            label="Direction proposal",
-        )
-        direction_id = f"direction_{uuid.uuid4().hex}"
-        advance_direction(statuses, direction_id, action)
-        ancestry: dict[str, Any] = {}
-        if set(value) & RELATIONSHIP_FIELDS:
-            ancestry = validate_relationship(
-                direction_id,
-                value,
-                views,
-                ChainMap(
-                    history.experiments_by_id,
-                    {
-                        str(item["experiment_id"]): item
-                        for item in history.current["experiments"]
-                        if isinstance(item, dict)
-                        and isinstance(item.get("experiment_id"), str)
-                    },
-                ),
-            )
-        event = {
-            "direction_event_id": f"directionevent_{uuid.uuid4().hex}",
-            "direction_id": direction_id,
-            "action": "propose",
-            "revision": 1,
-            "name": _text(value["name"], "Direction name"),
-            "change_scope": _change_scope(value["change_scope"]),
-            "objective": _text(value["objective"], "Direction objective"),
-            "applicability": _text(
-                value["applicability"], "Direction applicability"
-            ),
-            "expected_benefit": _text(
-                value["expected_benefit"], "Direction expected_benefit"
-            ),
-            "plan": _text_list(value["plan"], "Direction plan"),
-            "stop_conditions": _text_list(
-                value.get("stop_conditions", []), "Direction stop_conditions"
-            ),
-            "recorded_at": _now(),
-            **ancestry,
-        }
-        if not experiments_enabled:
-            event["gateway_record_ids"] = _validate_record_ids(
-                campaign_root,
-                value.get("gateway_record_ids", []),
-                measurement_root=measurement_root,
-                allow_empty=True,
-                label="Direction",
-            )
-    elif action == _DIRECTION_REVISION_ACTION:
-        if set(value) & RELATIONSHIP_FIELDS:
-            raise ValueError(
-                "Direction genealogy is immutable; propose a new derived Direction instead of "
-                "changing ancestry in a revision"
-            )
-        revision_optional = set(DIRECTION_REVISION_OPTIONAL_FIELDS)
-        if not experiments_enabled:
-            revision_optional.add("gateway_record_ids")
-        require_fields(
-            value,
-            DIRECTION_REVISION_FIELDS,
-            optional=revision_optional,
-            label="Direction revision",
-        )
-        direction_id = _text(value["direction_id"], "Direction ID")
-        if DIRECTION_ID_RE.fullmatch(direction_id) is None:
-            raise field_error(
-                "direction_id",
-                "Direction ID has an invalid format",
-                code="direction_id_invalid",
-            )
-        if direction_id in history.shared_direction_ids:
-            raise AgentRequestError(
-                "This shared peer Direction is read-only and cannot be revised locally.",
-                code="shared_direction_read_only",
-                direction_id=direction_id,
-                next_action=(
-                    "Review compatible Shared-pool ideas, propose one local Direction citing every "
-                    "source ID in derived_from_direction_ids, then revise that local identity."
-                ),
-            )
-        if direction_id not in views:
-            raise field_error(
-                "direction_id",
-                "Direction is outside this trajectory's editable history",
-                code="direction_not_found",
-                next_action=(
-                    "Use a direction_id from the highest visible vN under "
-                    "research-library/directions/<direction_id>/. "
-                    "If this is a new optimization claim, submit action=propose without a "
-                    "direction_id instead."
-                ),
-            )
-        advance_direction(dict(statuses), direction_id, action)
-        previous = views[direction_id]
-        previous_revision = previous.get("revision", 0)
-        if type(previous_revision) is not int or previous_revision < 0:
-            raise RuntimeStateError("Visible Direction has an invalid revision")
-        event = {
-            "direction_event_id": f"directionevent_{uuid.uuid4().hex}",
-            "direction_id": direction_id,
-            "action": action,
-            "revision": previous_revision + 1,
-            "name": _text(value["name"], "Direction name"),
-            "change_scope": _change_scope(value["change_scope"]),
-            "objective": _text(value["objective"], "Direction objective"),
-            "applicability": _text(
-                value["applicability"], "Direction applicability"
-            ),
-            "expected_benefit": _text(
-                value["expected_benefit"], "Direction expected_benefit"
-            ),
-            "plan": _text_list(value["plan"], "Direction plan"),
-            "stop_conditions": _text_list(
-                value.get("stop_conditions", []), "Direction stop_conditions"
-            ),
-            "recorded_at": _now(),
-        }
-        if "analysis" in value:
-            event["analysis"] = _text(value["analysis"], "Direction analysis")
-        elif previous.get("analysis") is not None:
-            event["analysis"] = previous["analysis"]
-        if not experiments_enabled:
-            event["gateway_record_ids"] = _validate_record_ids(
-                campaign_root,
-                (
-                    value["gateway_record_ids"]
-                    if "gateway_record_ids" in value
-                    else previous.get("gateway_record_ids", [])
-                ),
-                measurement_root=measurement_root,
-                allow_empty=True,
-                label="Direction",
-            )
+    views = _idea_views(path, campaign_root, history=history)
+    identity = value.get("idea_id")
+    previous = {}
+    if identity is not None:
+        if not isinstance(identity, str) or IDEA_ID_RE.fullmatch(identity) is None:
+            raise field_error("idea_id", "Invalid Idea ID")
+        if identity in history.shared_idea_ids:
+            raise AgentRequestError("Peer Ideas are read-only; create a local document instead.",
+                                    code="shared_idea_read_only")
+        if identity not in views:
+            raise field_error("idea_id", "Idea is outside editable history")
+        previous = views[identity]
     else:
-        if set(value) & RELATIONSHIP_FIELDS:
-            raise ValueError(
-                "Direction genealogy is immutable; propose a new derived Direction "
-                "instead of changing ancestry in a lifecycle update"
-            )
-        if not isinstance(action, str) or action not in (
-            _DIRECTION_ACTIONS - {"propose", _DIRECTION_REVISION_ACTION}
-        ):
-            raise ValueError(
-                "Direction action must be propose, revise, start, complete, abandon, block, or defer"
-            )
-        fields = DIRECTION_CLOSURE_FIELDS
-        closure_optional = set(DIRECTION_CLOSURE_OPTIONAL_FIELDS)
-        if not experiments_enabled:
-            closure_optional.remove("supporting_experiment_ids")
-            closure_optional.add("gateway_record_ids")
-        require_fields(
-            value,
-            fields if action in _CLOSURES else DIRECTION_UPDATE_FIELDS,
-            optional=closure_optional if action in _CLOSURES else {"analysis"},
-            label=f"Direction {action}",
-        )
-        direction_id = _text(value["direction_id"], "Direction ID")
-        if direction_id in history.shared_direction_ids:
-            raise AgentRequestError(
-                "This Direction belongs to a completed shared Epoch and is read-only.",
-                code="shared_direction_read_only",
-                direction_id=direction_id,
-                next_action=(
-                    "Review compatible Shared-pool ideas, propose one local Direction citing every "
-                    "source ID in derived_from_direction_ids, then start and evaluate it."
-                ),
-            )
-        # Peer Directions imported at an Epoch boundary retain their owner and
-        # may legitimately remain in progress. They are read-only context, not
-        # part of this trajectory's local active set.
-        lifecycle_statuses = dict(statuses)
-        for shared_id in history.shared_direction_ids:
-            if lifecycle_statuses.get(shared_id) == "in_progress":
-                lifecycle_statuses[shared_id] = "deferred"
-        advance_direction(lifecycle_statuses, direction_id, action)
-        supporting = (
-            _closure_support(
-                path,
-                campaign_root,
-                direction_id,
-                value,
-                history=history,
-                experiments_enabled=experiments_enabled,
-                measurement_root=measurement_root,
-            )
-            if action in _CLOSURES
-            else []
-        )
-        reopen_condition = value.get("reopen_condition")
-        if (
-            action in _CLOSURES
-            and action in {"defer", "block"}
-            and not isinstance(reopen_condition, str)
-        ):
-            raise field_error(
-                "reopen_condition",
-                "A deferred or blocked Direction requires reopen_condition",
-            )
-        previous_revision = views[direction_id].get("revision", 0)
-        if type(previous_revision) is not int or previous_revision < 0:
-            raise RuntimeStateError("Visible Direction has an invalid revision")
-        event = {
-            "direction_event_id": f"directionevent_{uuid.uuid4().hex}",
-            "direction_id": direction_id,
-            "action": action,
-            "revision": previous_revision + 1,
-            "recorded_at": _now(),
-            "supporting_experiment_ids": supporting,
-            "reopen_condition": (
-                _text(reopen_condition, "Direction reopen_condition")
-                if reopen_condition is not None else None
-            ),
-        }
-        if "analysis" in value:
-            event["analysis"] = _text(value["analysis"], "Direction analysis")
-        elif views[direction_id].get("analysis") is not None:
-            event["analysis"] = views[direction_id]["analysis"]
-        if not experiments_enabled and action in _CLOSURES:
-            records = _validate_record_ids(
-                campaign_root,
-                (
-                    value["gateway_record_ids"]
-                    if "gateway_record_ids" in value
-                    else views[direction_id].get("gateway_record_ids", [])
-                ),
-                measurement_root=measurement_root,
-                allow_empty=True,
-                label="Direction",
-            )
-            event["gateway_record_ids"] = records
-    # Admission is reviewed before archiving the proposal. Revisions must also
-    # be reviewed while proposed, so editing a plan cannot bypass admission.
-    # Starting/restarting work changes lifecycle only and retains that review.
-    review_required = action in {"propose", _DIRECTION_REVISION_ACTION} or action in _CLOSURES
-    review = (
-        review_claim("direction", event)
-        if review_claim is not None
-        and review_required
-        else None
-    )
-    if review_required and review_claim is None:
-        event["claim_review_quality"] = "review_unavailable"
-    if isinstance(review, Mapping) and review.get("claim_review_quality") == "unsupported":
-        error = AgentRequestError(
-            "Independent research review rejected this Direction; nothing was archived.",
-            code="research_claim_unsupported",
-            review=_agent_claim_review(review),
-            next_action=(
-                "Narrow the claim using review.scope_safe_interpretation before resubmitting. "
-                "Run review.scientific_next_check only if its uncertainty affects the next "
-                "implementation choice or the submitted lifecycle decision. Do not cite this "
-                "rejected submission as a recorded Direction."
-            ),
-        )
-        error.private_review = _private_claim_review(review)
-        raise error
-    review_projection = _review_projection(review)
-    if (action in {"complete", "abandon"}
-            and review_projection.get("claim_review_quality") != "supported"
-            and review_projection.get("review_skipped") is not True):
-        # Check this terminal decision's review, not an older supported revision.
-        rejected_review = dict(review or {})
-        quality = review_projection.get("claim_review_quality", "review_unavailable")
-        recovery = (
-            f"Direction {action} requires supported Review; the Direction remains in_progress. "
-            "Address the decision-critical findings and resubmit when the terminal decision "
-            "is justified. Continue work or use defer with a reopen_condition when appropriate. "
-            "Reuse existing evidence unless a decision-critical gap needs a new measurement."
-        )
-        rejected_review.update(
-            archive_status="not_archived",
-            claim_review_quality=quality,
-            evidence_eligible=False,
-            runtime_action=recovery,
-        )
-        error = AgentRequestError(
-            f"Direction {action} requires supported Review; nothing was archived.",
-            code="direction_review_insufficient",
-            direction_id=direction_id,
-            action=action,
-            direction_status="in_progress",
-            required_claim_review_quality="supported",
-            review=_agent_claim_review(rejected_review),
-            next_action=recovery,
-        )
-        error.private_review = _private_claim_review(rejected_review)
-        raise error
-    event.update(review_projection)
+        identity = f"idea_{uuid.uuid4().hex}"
+    if "base_revision" in value and (type(value["base_revision"]) is not int
+            or value["base_revision"] != int(previous.get("revision", 0))):
+        raise field_error("base_revision", "Idea changed since the edited version; reload and reconcile before saving")
+    if "documents" in value:
+        documents = value["documents"]
+        if not isinstance(documents, dict) or "proposal.md" not in documents or set(documents) - IDEA_DOCUMENT_NAMES:
+            raise field_error("documents", "Provide proposal.md and optionally spec.md, design.md, tasks.md as a complete snapshot")
+        documents = {name: _document_text(text) for name, text in documents.items()}
+        if sum(len(text.encode()) for text in documents.values()) > MAX_FILE_BYTES:
+            raise field_error("documents", "Idea documents exceed the archive size limit")
+        if "content" in value:
+            raise field_error("content", "Use either content or documents, not both")
+        value["documents"] = documents
+        value["content"] = documents["proposal.md"]
+    required = set() if previous else IDEA_PROPOSAL_FIELDS
+    require_fields(value, required,
+                   optional=(IDEA_PROPOSAL_FIELDS | IDEA_PROPOSAL_OPTIONAL_FIELDS) - required,
+                   label="Idea document")
+    event = deepcopy(dict(previous))
+    for key in ("name", "content"):
+        if key in value:
+            event[key] = _document_text(value[key]) if key == "content" else _text(value[key], "Idea name")
+    if "documents" in value:
+        event["documents"] = value["documents"]
+    elif "content" in value and event.get("documents"):
+        event["documents"]["proposal.md"] = event["content"]
+    status = value.get("status", previous.get("status", "open"))
+    if not isinstance(status, str) or status not in {"open", "paused", "closed"}:
+        raise field_error("status", "Use open, paused or closed; all can be edited or reopened")
+    event.update(idea_event_id=f"ideaevent_{uuid.uuid4().hex}", idea_id=identity,
+                 action="revise" if previous else "propose", status=status,
+                 revision=int(previous.get("revision", 0)) + 1, recorded_at=_now())
+    event["gateway_record_ids"] = _validate_record_ids(
+        campaign_root, value.get("gateway_record_ids", previous.get("gateway_record_ids", [])),
+        measurement_root=measurement_root, allow_empty=True, label="Idea")
+    # An optional review annotates the document; it cannot prevent recording a
+    # failed attempt, tentative idea, correction, closure or reopening.
+    review = review_claim("idea", event) if review_claim is not None else None
+    event.update(_review_projection(review))
     _append_event(path, campaign_root, event)
-    result: dict[str, object] = {
-        "status": "updated" if action == _DIRECTION_REVISION_ACTION else "recorded",
-        "direction_id": direction_id,
-    }
-    result["revision"] = event["revision"]
+    result = {"status": "recorded", "idea_id": identity, "revision": event["revision"],
+              "idea_status": status}
     if review is not None:
         result["review"] = dict(review)
     return result
@@ -3011,55 +2646,6 @@ def _completed_record(record: Mapping[str, Any]) -> bool:
     return record["execution_status"] == "completed"
 
 
-def _closure_support(
-    path: dict[str, Any], campaign_root: Path, direction_id: str, value: Mapping[str, object],
-    *, history: _VisibleHistory | None = None, experiments_enabled: bool = True,
-    measurement_root: Path | None = None,
-) -> list[str]:
-    if not experiments_enabled:
-        if value.get("supporting_experiment_ids") not in (None, []):
-            raise ValueError("Experiment recording is disabled; omit supporting_experiment_ids")
-        return []
-    selected = _text_list(
-        value.get("supporting_experiment_ids", []), "supporting_experiment_ids"
-    )
-    if len(selected) > 32 or len(set(selected)) != len(selected):
-        raise AgentRequestError(
-            "Direction supporting_experiment_ids must contain at most 32 unique visible "
-            "Experiments owned by this Direction.",
-            code="direction_support_required",
-            next_action=(
-                "Inspect the highest visible vN under research-library/experiments/*/ and retain "
-                "only entries whose direction_id "
-                "matches this Direction, or omit supporting_experiment_ids when the lifecycle "
-                "decision does not rely on a saved Experiment."
-            ),
-        )
-    if history is None:
-        history = _visible_history(path, campaign_root)
-    current_experiments = {
-        item["experiment_id"]: item
-        for item in history.current["experiments"]
-        if isinstance(item, dict) and isinstance(item.get("experiment_id"), str)
-    }
-    # A local revision recorded in the current Episode supersedes the finalized
-    # historical projection with the same stable Experiment identity.
-    experiments = ChainMap(current_experiments, history.experiments_by_id)
-    for experiment_id in selected:
-        experiment = experiments.get(experiment_id)
-        if experiment is None:
-            raise ValueError(f"Supporting Experiment {experiment_id} is outside visible history")
-        if experiment.get("direction_id") != direction_id:
-            raise ValueError("Supporting Experiment must belong to the Direction being closed")
-        _validate_record_ids(
-            campaign_root,
-            experiment.get("gateway_record_ids", []),
-            measurement_root=measurement_root,
-            allow_empty=True,
-        )
-    return selected
-
-
 def _experiment_next_step(raw: object) -> dict[str, str] | None:
     if raw is None:
         return None
@@ -3138,16 +2724,13 @@ def record_experiment(
 ) -> dict[str, object]:
     value = dict(request)
     current = _mutable_journal(path, "experiments")
-    directions_enabled = _module_enabled(current, "directions")
-    legacy = not ({"intent", "interpretation"} & set(value)) and bool(
-        {"hypothesis", "change", "analysis"} & set(value)
-    )
-    required = set(LEGACY_EXPERIMENT_FIELDS if legacy else EXPERIMENT_FIELDS)
+    ideas_enabled = _module_enabled(current, "ideas")
+    required = set() if value.get("experiment_id") else set(EXPERIMENT_FIELDS)
     optional = {
-        "direction_id",
+        "idea_id",
         "wiki_usage",
         "wiki_query_ids",
-        "wiki_usage_status",
+        "wiki_usage_status", "name", "content",
         *EXPERIMENT_OPTIONAL_FIELDS,
     }
     require_fields(
@@ -3202,69 +2785,16 @@ def record_experiment(
                 break
     else:
         experiment_id = f"experiment_{uuid.uuid4().hex}"
-    direction_id = None
-    direction_status: str | None = None
-    if directions_enabled:
-        views = _direction_views(path, campaign_root, history=history)
-        if existing is not None:
-            direction_id = existing.get("direction_id")
-            supplied_direction_id = value.get("direction_id")
-            if supplied_direction_id is not None:
-                supplied_direction_id = _text(
-                    supplied_direction_id, "Experiment Direction ID"
-                )
-                if direction_id is not None and supplied_direction_id != direction_id:
-                    raise field_error(
-                        "direction_id",
-                        "An Experiment revision cannot change its Direction",
-                        code="experiment_direction_immutable",
-                        existing_direction_id=direction_id,
-                    )
-                direction_id = supplied_direction_id
-        elif value.get("direction_id") is None:
-            active = [
-                item["direction_id"] for item in views.values()
-                if item.get("status") == "in_progress"
-                and item.get("direction_id") not in history.shared_direction_ids
-            ]
-            direction_id = active[0] if len(active) == 1 else None
-        else:
-            direction_id = _text(value["direction_id"], "Experiment Direction ID")
-        if direction_id is not None:
-            if not isinstance(direction_id, str) or DIRECTION_ID_RE.fullmatch(direction_id) is None:
-                raise ValueError("Experiment Direction ID has an invalid format")
-            direction = views.get(direction_id)
-            if direction is None:
-                raise ValueError("Experiment Direction is outside visible history")
-            direction_status = str(direction["status"])
-            if direction_id in history.shared_direction_ids and (
-                existing is None or existing.get("direction_id") != direction_id
-            ):
-                raise AgentRequestError(
-                    "A shared Direction is read-only and cannot own a local Experiment.",
-                    code="shared_direction_read_only",
-                    direction_id=direction_id,
-                    next_action=(
-                        "Propose and start a new local Direction derived from the shared Direction, "
-                        "then record this Experiment against the local Direction."
-                    ),
-                )
-            if direction["status"] not in {
-                "proposed",
-                "in_progress",
-                *_CLOSED_STATUSES,
-            }:
-                raise ValueError(
-                    "Experiment Direction must be a local proposed, in-progress, or closed "
-                    "Direction. Evidence may be recorded against a proposed Direction before "
-                    "its admission Review; late evidence does not reopen exploration"
-                )
-    elif "direction_id" in value:
-        raise ValueError("Direction recording is disabled; omit direction_id from Experiment")
-    elif existing is not None and isinstance(existing.get("direction_id"), str):
-        # The association remains part of the stable Experiment identity even
-        # if this Episode intentionally disables Direction tools.
-        direction_id = existing["direction_id"]
+    idea_id = value.get("idea_id", existing.get("idea_id") if existing else None)
+    idea_status = None
+    if idea_id is not None:
+        if not ideas_enabled:
+            raise ValueError("Idea recording is disabled; omit idea_id")
+        views = _idea_views(path, campaign_root, history=history)
+        if not isinstance(idea_id, str) or idea_id not in views:
+            raise field_error("idea_id", "Idea is outside visible history")
+        # Linking a local attempt does not edit the peer's document or ownership.
+        idea_status = views[idea_id].get("status")
     record_ids = _validate_record_ids(
         campaign_root,
         (
@@ -3275,14 +2805,11 @@ def record_experiment(
         measurement_root=measurement_root,
         allow_empty=True,
     )
-    intent = (
-        _text(value["intent"], "Experiment intent")
-        if not legacy else _text(value["hypothesis"], "Experiment hypothesis")
-    )
-    interpretation = (
-        _text(value["interpretation"], "Experiment interpretation")
-        if not legacy else _text(value["analysis"], "Experiment analysis")
-    )
+    previous = existing or {}
+    intent = value.get("intent", previous.get("intent", ""))
+    interpretation = value.get("interpretation", previous.get("interpretation", ""))
+    content = value.get("content", previous.get("content"))
+    content = _document_text(content)
     revision = _experiment_revision(existing) + 1 if existing is not None else 1
     experiment = {
         "experiment_id": experiment_id,
@@ -3291,7 +2818,8 @@ def record_experiment(
             existing.get("sequence", len(current["experiments"]) + 1)
             if existing is not None else len(current["experiments"]) + 1
         ),
-        "name": _text(value["name"], "Experiment name"),
+        "name": _text(value.get("name", previous.get("name")), "Experiment name"),
+        "content": content,
         "intent": intent,
         "gateway_record_ids": record_ids,
         "interpretation": interpretation,
@@ -3306,8 +2834,8 @@ def record_experiment(
         elif existing is not None and key in existing:
             experiment[key] = deepcopy(existing[key])
     _bind_experiment_predictions(experiment, existing, campaign_root, measurement_root)
-    if direction_id is not None:
-        experiment["direction_id"] = direction_id
+    if idea_id is not None:
+        experiment["idea_id"] = idea_id
     if existing is not None and not any(
         key in value for key in ("wiki_usage", "wiki_query_ids", "wiki_usage_status")
     ):
@@ -3370,29 +2898,15 @@ def record_experiment(
                 )
             )
         review = review_claim("experiment", review_target)
-        if review.get("claim_review_quality") == "unsupported":
-            error = AgentRequestError(
-                "Independent research review rejected this Experiment; nothing was archived.",
-                code="research_claim_unsupported",
-                review=_agent_claim_review(review),
-                next_action=(
-                    "Narrow the claim using review.scope_safe_interpretation before resubmitting. "
-                    "Run review.scientific_next_check only if its uncertainty affects the next "
-                    "implementation choice. Reuse existing Gateway Record IDs; do not rerun "
-                    "measurements solely because the interpretation was rejected."
-                ),
-            )
-            error.private_review = _private_claim_review(review)
-            raise error
         if (
             (review.get("claim_review_quality") == "supported" or review.get("review_skipped") is True)
-            and direction_status == "in_progress"
+            and idea_status == "open"
         ):
             review = dict(review)
-            review["direction_status"] = direction_status
+            review["idea_status"] = idea_status
             review["runtime_action"] = (
                 (str(review["runtime_action"]) + " " if review.get("review_skipped") else "")
-                + _ACTIVE_DIRECTION_EXPERIMENT_RUNTIME_ACTION
+                + _ACTIVE_IDEA_EXPERIMENT_RUNTIME_ACTION
             )
     else:
         review = None
@@ -3444,7 +2958,7 @@ def _serialize_research_publication(method):
 class SupervisorJournalService:
     """Execute scoped research and submission operations for one audit segment.
 
-    Direction/Experiment authority is the central Research Store and
+    Idea/Experiment authority is the central Research Store and
     submit-kernel authority is the Campaign Submission Store. Validation uses
     an in-memory snapshot of those authorities; Light creates no Episode
     Journal or compatibility transaction document.
@@ -3488,7 +3002,7 @@ class SupervisorJournalService:
             self.tool_modules
         ) - JOURNAL_MODULES:
             raise ValueError(
-                "tool_modules may contain only unique directions and experiments"
+                "tool_modules may contain only unique ideas and experiments"
             )
         self.origin = dict(origin or {"trajectory": 1})
         if type(claim_review_enabled) is not bool:
@@ -3560,7 +3074,7 @@ class SupervisorJournalService:
             "base_kernel_id": self.base_kernel_id,
             "episode_branch": self.episode_branch,
             "state": "in_progress",
-            "direction_events": [],
+            "idea_events": [],
             "experiments": [],
             "kernel_submissions": [],
             "central_research": self.research.read(),
@@ -3734,10 +3248,10 @@ class SupervisorJournalService:
             claim_id = target.get("experiment_id")
             revision = target.get("revision", 1)
             pattern = EXPERIMENT_ID_RE
-        elif claim_type == "direction":
-            claim_id = target.get("direction_id")
+        elif claim_type == "idea":
+            claim_id = target.get("idea_id")
             revision = target.get("revision", 1)
-            pattern = DIRECTION_ID_RE
+            pattern = IDEA_ID_RE
         else:
             return None
         if (
@@ -3751,8 +3265,8 @@ class SupervisorJournalService:
 
     @staticmethod
     def _claim_collection(claim_type: str) -> str:
-        if claim_type == "direction":
-            return "directions"
+        if claim_type == "idea":
+            return "ideas"
         if claim_type == "experiment":
             return "experiments"
         raise ValueError(f"Unsupported reviewed claim type: {claim_type}")
@@ -3932,7 +3446,7 @@ class SupervisorJournalService:
                 staging_value = private_review.get(_REVIEW_STAGING_PATH_KEY)
                 claim_type = pending.get("claim_type")
                 if (
-                    claim_type in {"direction", "experiment"}
+                    claim_type in {"idea", "experiment"}
                     and isinstance(claim_id, str)
                     and type(claim_revision) is int
                     and claim_revision >= 1
@@ -3990,25 +3504,25 @@ class SupervisorJournalService:
             shutil.rmtree(reference_snapshot.parent)
 
     @_serialize_research_publication
-    def _observe_direction(self, direction_id: str) -> int:
-        direction = _direction_views(self._research_state, self.campaign_root).get(direction_id)
-        if direction is None:
-            raise RuntimeStateError("Recorded Direction is missing from the visible projection")
-        visible = deepcopy(direction)
+    def _observe_idea(self, idea_id: str) -> int:
+        idea = _idea_views(self._research_state, self.campaign_root).get(idea_id)
+        if idea is None:
+            raise RuntimeStateError("Recorded Idea is missing from the visible projection")
+        visible = deepcopy(idea)
         visible.setdefault("owner_lineage", self.lineage)
         visible.pop("proposed_by", None)
         visible["access"] = "local_writable"
-        if visible.get("status") == "in_progress" and not visible.get("owner"):
+        if visible.get("status") == "open" and not visible.get("owner"):
             visible["owner"] = self.lineage
-        self.research.observe_direction(visible, origin=self.origin)
-        catalog_state = self.research_catalog.observe_direction(
+        self.research.observe_idea(visible, origin=self.origin)
+        catalog_state = self.research_catalog.observe_idea(
             visible, origin=self.origin
         )
         self._fanout_asynchronous_catalog()
         return _catalog_claim_version(
             self.research_catalog.events(),
-            claim_type="directions",
-            claim_id=direction_id,
+            claim_type="ideas",
+            claim_id=idea_id,
             through_sequence=int(catalog_state["sequence"]),
         )
 
@@ -4042,11 +3556,11 @@ class SupervisorJournalService:
 
     def _sync_research(self) -> None:
         history = _visible_history(self._research_state, self.campaign_root)
-        for direction_id, direction in _direction_views(
+        for idea_id, idea in _idea_views(
             self._research_state, self.campaign_root, history=history
         ).items():
-            visible = deepcopy(direction)
-            if direction_id in history.shared_direction_ids:
+            visible = deepcopy(idea)
+            if idea_id in history.shared_idea_ids:
                 # Current shared projections include owner identity. Keep legacy
                 # shared data honest instead of attributing it to this reader.
                 visible.setdefault(
@@ -4059,9 +3573,9 @@ class SupervisorJournalService:
                 visible.setdefault("owner_lineage", self.lineage)
                 visible.pop("proposed_by", None)
                 visible["access"] = "local_writable"
-            if visible.get("status") == "in_progress" and not visible.get("owner"):
+            if visible.get("status") == "open" and not visible.get("owner"):
                 visible["owner"] = self.lineage
-            self.research.observe_direction(visible, origin=self.origin)
+            self.research.observe_idea(visible, origin=self.origin)
         for experiment in _visible_experiments(self._research_state, self.campaign_root, history=history):
             visible = deepcopy(experiment)
             experiment_id = visible.get("experiment_id")
@@ -4171,33 +3685,33 @@ class SupervisorJournalService:
                 "parameter or workload strategy, rule out a branch, or switch paths, record that "
                 "decision as an Experiment with observations, measured scope, and the next action. "
                 "Related candidate trials may continue and be recorded together. Cite the relevant "
-                "Records; do not wait for a mechanism proof or Direction closure. Not every "
+                "Records; do not wait for a mechanism proof or Idea closure. Not every "
                 "Evaluate or disposable probe needs an Experiment."
             ),
         }
-        if "directions" in self.tool_modules:
+        if "ideas" in self.tool_modules:
             try:
                 current = copy(self)
                 current._refresh_research_state()
                 history = _visible_history(current._research_state, self.campaign_root)
                 local = [
-                    direction
-                    for direction in _direction_views(
+                    idea
+                    for idea in _idea_views(
                         current._research_state,
                         self.campaign_root,
                         history=history,
                     ).values()
-                    if direction.get("direction_id")
-                    not in history.shared_direction_ids
-                    and direction.get("status") in {"proposed", "in_progress"}
+                    if idea.get("idea_id")
+                    not in history.shared_idea_ids
+                    and idea.get("status") in {"open"}
                 ]
             except (RuntimeStateError, OSError, ValueError, KeyError, TypeError):
                 # The hint must remain best-effort: a damaged Research view
                 # must not turn an otherwise successful GPU measurement into
                 # a failed Runtime request.
                 return hint
-            if len(local) == 1 and isinstance(local[0].get("direction_id"), str):
-                hint["direction_id"] = local[0]["direction_id"]
+            if len(local) == 1 and isinstance(local[0].get("idea_id"), str):
+                hint["idea_id"] = local[0]["idea_id"]
         return hint
 
     @_serialize_research_publication
@@ -4210,7 +3724,7 @@ class SupervisorJournalService:
         self,
         *,
         synchronize: bool = True,
-        direction_ids: AbstractSet[str] | None = None,
+        idea_ids: AbstractSet[str] | None = None,
         experiment_ids: AbstractSet[str] | None = None,
         record_ids: AbstractSet[str] | None = None,
     ) -> None:
@@ -4386,7 +3900,7 @@ class SupervisorJournalService:
         self,
         result: dict[str, object],
         *,
-        direction_ids: AbstractSet[str] | None = frozenset(),
+        idea_ids: AbstractSet[str] | None = frozenset(),
         experiment_ids: AbstractSet[str] | None = frozenset(),
         record_ids: AbstractSet[str] | None = None,
     ) -> dict[str, object]:
@@ -4397,7 +3911,7 @@ class SupervisorJournalService:
             # local priority order with the last shared Epoch queue.
             self.publish_research_files(
                 synchronize=False,
-                direction_ids=direction_ids,
+                idea_ids=idea_ids,
                 experiment_ids=experiment_ids,
                 record_ids=record_ids,
             )
@@ -4499,33 +4013,33 @@ class SupervisorJournalService:
             _projection_json(target),
         )
         documents: list[dict[str, Any]] = [target]
-        if claim_type == "direction":
-            direction_id = target.get("direction_id")
-            existing = _direction_views(self._research_state, self.campaign_root).get(direction_id)
+        if claim_type == "idea":
+            idea_id = target.get("idea_id")
+            existing = _idea_views(self._research_state, self.campaign_root).get(idea_id)
             if target.get("action") == "propose":
                 proposal = target
             elif (
-                target.get("action") == _DIRECTION_REVISION_ACTION
+                target.get("action") == "revise"
                 and isinstance(existing, Mapping)
             ):
                 # A revision deliberately omits immutable genealogy.  Review
-                # the effective Direction rather than the sparse revision
+                # the effective Idea rather than the sparse revision
                 # event so its Experiment and Gateway evidence remains
                 # available to the reviewer.
                 proposal = {**deepcopy(dict(existing)), **target}
             else:
                 proposal = existing
-            proposal = _public_direction(proposal) if isinstance(proposal, Mapping) else target
+            proposal = _public_idea(proposal) if isinstance(proposal, Mapping) else target
             documents.append(proposal)
             publish(
                 root / "submissions",
-                "direction-proposal.json",
+                "idea-proposal.json",
                 _projection_json(proposal),
             )
-            # Direction evidence may arrive through terminal-support edges or
-            # through the Experiments from which a new Direction was derived.
+            # Idea evidence may arrive through terminal-support edges or
+            # through the Experiments from which a new Idea was derived.
             # Resolve both before collecting Gateway Records; copying only the
-            # Direction event leaves the reviewer with IDs but no measurements.
+            # Idea event leaves the reviewer with IDs but no measurements.
             experiment_ids: list[str] = []
             for document in (proposal, target):
                 if not isinstance(document, Mapping):
@@ -4545,18 +4059,18 @@ class SupervisorJournalService:
                 if isinstance(item, dict)
             }
             # Interim analysis may refer to Experiments already bound to this
-            # Direction. Include them for revisions without requiring any
+            # Idea. Include them for revisions without requiring any
             # Experiment for admission of a new proposal.
             if (
-                isinstance(direction_id, str)
-                and target.get("action") == _DIRECTION_REVISION_ACTION
+                isinstance(idea_id, str)
+                and target.get("action") == "revise"
             ):
                 experiment_ids.extend(
                     str(experiment_id)
                     for experiment_id, experiment in experiments.items()
                     if isinstance(experiment_id, str)
                     and isinstance(experiment, Mapping)
-                    and experiment.get("direction_id") == direction_id
+                    and experiment.get("idea_id") == idea_id
                 )
             for experiment_id in dict.fromkeys(experiment_ids):
                 experiment = experiments.get(experiment_id)
@@ -4570,14 +4084,14 @@ class SupervisorJournalService:
                     _projection_json(public),
                 )
         elif claim_type == "experiment":
-            direction_id = target.get("direction_id")
-            if isinstance(direction_id, str):
-                direction = _direction_views(self._research_state, self.campaign_root).get(direction_id)
-                if isinstance(direction, Mapping):
+            idea_id = target.get("idea_id")
+            if isinstance(idea_id, str):
+                idea = _idea_views(self._research_state, self.campaign_root).get(idea_id)
+                if isinstance(idea, Mapping):
                     publish(
                         root / "submissions",
-                        "direction-proposal.json",
-                        _projection_json(_public_direction(direction)),
+                        "idea-proposal.json",
+                        _projection_json(_public_idea(idea)),
                     )
         else:
             raise RuntimeStateError("Research claim type is invalid")
@@ -4706,9 +4220,7 @@ class SupervisorJournalService:
             quality = review["verdict"]
             evidence_eligible = quality == "supported"
             review_receipt = {
-                "archive_status": (
-                    "not_archived" if quality == "unsupported" else "archived"
-                ),
+                "archive_status": "archived",
                 "claim_review_quality": quality,
                 "evidence_eligible": evidence_eligible,
                 "primary_issue": review["primary_issue"],
@@ -4722,8 +4234,8 @@ class SupervisorJournalService:
                     "when they affect that choice."
                     if evidence_eligible else
                     (
-                        "This submission is unsupported and will not be archived. Follow "
-                        "scope_safe_interpretation to narrow the claim before resubmitting. Run "
+                        "The document is recorded with unsupported findings. Use "
+                        "scope_safe_interpretation when correcting its interpretation. Run "
                         "scientific_next_check only if the uncertainty affects the next implementation "
                         "choice or the submitted lifecycle decision; reuse existing measurements."
                         if quality == "unsupported" else
@@ -4813,7 +4325,7 @@ class SupervisorJournalService:
     ) -> dict[str, object]:
         body = request.get("request")
         operation = request.get("operation")
-        fields = {"direction_update": ("direction_id",),
+        fields = {"idea_update": ("idea_id",),
                   "experiment_record": ("experiment_id",),
                   "kernel_submit": ("kernel_commit_id", "submission_id")}.get(
                       operation if isinstance(operation, str) else "", ())
@@ -4828,7 +4340,7 @@ class SupervisorJournalService:
                 lock, users = self._claim_locks.get(key, (threading.Lock(), 0))
                 self._claim_locks[key] = (lock, users + 1)
                 locks.append(lock)
-        if operation == "direction_prioritize":
+        if operation == "idea_prioritize":
             locks.append(self._projection_lock)
         acquired = []
         try:
@@ -4863,17 +4375,17 @@ class SupervisorJournalService:
         if not isinstance(operation, str):
             raise ValueError("Runtime research/report operation must be text")
         fields = {
-            "direction_update": "request",
+            "idea_update": "request",
             "experiment_record": "request",
             "kernel_submit": "request",
-            "direction_prioritize": "request",
+            "idea_prioritize": "request",
         }
         if operation not in fields:
             raise ValueError(f"unsupported Runtime research/report operation: {operation}")
         self._refresh_research_state()
         journal = self._research_state
-        module = ("directions" if operation in {"direction_update",
-                                                  "direction_prioritize"}
+        module = ("ideas" if operation in {"idea_update",
+                                                  "idea_prioritize"}
                   else "experiments" if operation == "experiment_record"
                   else None)
         if module is not None and not _module_enabled(journal, module):
@@ -4885,13 +4397,13 @@ class SupervisorJournalService:
         required = {"operation"}
         required.add(fields[operation])
         require_fields(dict(request), required, label="Runtime research/report operation")
-        if operation == "direction_update":
+        if operation == "idea_update":
             body = request.get("request")
-            audit_id = self._begin_claim_audit("direction", body)
+            audit_id = self._begin_claim_audit("idea", body)
             try:
                 if not isinstance(body, Mapping):
-                    raise ValueError("direction_update requires a request object")
-                result = update_direction(
+                    raise ValueError("idea_update requires a request object")
+                result = update_idea(
                     self._research_state,
                     self.campaign_root,
                     body,
@@ -4901,26 +4413,19 @@ class SupervisorJournalService:
                         if self.claim_reviewer is not None or not self.claim_review_enabled else None
                     ),
                 )
-                direction_id = str(result["direction_id"])
-                library_version = self._observe_direction(direction_id)
+                idea_id = str(result["idea_id"])
+                library_version = self._observe_idea(idea_id)
                 result["archive_path"] = (
-                    f"research-library/directions/{direction_id}/v{library_version}/direction.json"
+                    f"research-library/ideas/{idea_id}/v{library_version}/idea.json"
                 )
-                if body.get("action") == "propose" and result.get("review", {}).get(
-                    "claim_review_quality"
-                ) in {"supported", "partially_supported"}:
-                    result["runtime_action"] = (
-                        "To begin this Direction, call update-direction with action=start, "
-                        f"direction_id={direction_id}. analysis is optional; omit it to preserve "
-                        "the current assessment. start requires no Experiment and does not run another Review."
-                    )
-                if body.get("action") == "start":
-                    self.research.focus_direction(direction_id, origin=self.origin)
+                idea = _idea_views(self._research_state, self.campaign_root)[idea_id]
+                result["document_path"] = str(_research_document_path(result["archive_path"], idea))
+                result["document_directory"] = str(Path(result["archive_path"]).parent)
                 published = self._publish_after_mutation(
-                    result, direction_ids={direction_id}
+                    result, idea_ids={idea_id}
                 )
                 final = self._persist_claim_review(
-                    published, claim_type="direction", audit_id=audit_id
+                    published, claim_type="idea", audit_id=audit_id
                 )
             except Exception as error:
                 response = getattr(error, "response", {})
@@ -4942,44 +4447,44 @@ class SupervisorJournalService:
                 raise
             self._finish_claim_audit(audit_id, status="archived", result=final)
             return final
-        if operation == "direction_prioritize":
+        if operation == "idea_prioritize":
             body = request.get("request")
-            audit_id = self._begin_claim_audit("direction_priority", body)
+            audit_id = self._begin_claim_audit("idea_priority", body)
             try:
                 if not isinstance(body, Mapping):
-                    raise ValueError("direction_prioritize requires a request object")
-                require_fields(dict(body), {"direction_id", "reason"}, optional={"before_direction_id", "after_direction_id"},
-                               label="Direction priority")
+                    raise ValueError("idea_prioritize requires a request object")
+                require_fields(dict(body), {"idea_id", "reason"}, optional={"before_idea_id", "after_idea_id"},
+                               label="Idea priority")
                 self._sync_research()
-                direction_id = _text(body.get("direction_id"), "Direction ID")
-                current = self.research.read().get("directions", {}).get(direction_id)
+                idea_id = _text(body.get("idea_id"), "Idea ID")
+                current = self.research.read().get("ideas", {}).get(idea_id)
                 if isinstance(current, Mapping) and current.get("access") == "peer_read_only":
                     raise AgentRequestError(
-                        "A shared peer Direction is not part of the local work queue.",
-                        code="shared_direction_read_only",
-                        direction_id=direction_id,
+                        "A shared peer Idea is not part of the local work queue.",
+                        code="shared_idea_read_only",
+                        idea_id=idea_id,
                         next_action=(
-                            "Keep peer ordering in the Shared direction pool. To prioritize execution, "
-                            "synthesize compatible peer ideas into a local Direction, cite their IDs, "
+                            "Keep peer ordering in the Shared idea pool. To prioritize execution, "
+                            "synthesize compatible peer ideas into a local Idea, cite their IDs, "
                             "and reorder that local identity."
                         ),
                     )
                 state = self.research.prioritize(
-                    direction_id,
-                    before_direction_id=(
-                        _text(body["before_direction_id"], "before_direction_id")
-                        if body.get("before_direction_id") is not None else None
+                    idea_id,
+                    before_idea_id=(
+                        _text(body["before_idea_id"], "before_idea_id")
+                        if body.get("before_idea_id") is not None else None
                     ),
-                    after_direction_id=(
-                        _text(body["after_direction_id"], "after_direction_id")
-                        if body.get("after_direction_id") is not None else None
+                    after_idea_id=(
+                        _text(body["after_idea_id"], "after_idea_id")
+                        if body.get("after_idea_id") is not None else None
                     ),
-                    reason=_text(body.get("reason"), "Direction priority reason"),
+                    reason=_text(body.get("reason"), "Idea priority reason"),
                     origin=self.origin,
                 )
                 final = self._publish_after_mutation(
                     {"status": "recorded", "queue": state["queue"]},
-                    direction_ids=None,
+                    idea_ids=None,
                 )
             except Exception as error:
                 self._finish_claim_audit(
@@ -5022,23 +4527,23 @@ class SupervisorJournalService:
                 )
                 experiment_id = str(result["experiment_id"])
                 library_version = self._observe_experiment(experiment_id)
-                result["archive_path"] = (
-                    f"research-library/experiments/{experiment_id}/v{library_version}/experiment.json"
-                )
                 observed = self.research.read().get("experiments", {}).get(
                     experiment_id, {}
                 )
-                direction_id = (
-                    observed.get("direction_id")
+                idea_id = (
+                    observed.get("idea_id")
                     if isinstance(observed, Mapping)
                     else None
                 )
-                affected_directions = (
-                    {direction_id} if isinstance(direction_id, str) else frozenset()
+                result["archive_path"] = str(_research_version_root(
+                    "experiments", experiment_id, library_version, observed) / "experiment.json")
+                result["document_path"] = result["archive_path"].removesuffix(".json") + ".md"
+                affected_ideas = (
+                    {idea_id} if isinstance(idea_id, str) else frozenset()
                 )
                 published = self._publish_after_mutation(
                     result,
-                    direction_ids=affected_directions,
+                    idea_ids=affected_ideas,
                     experiment_ids={experiment_id},
                 )
                 final = self._persist_claim_review(
@@ -5218,7 +4723,7 @@ class SupervisorJournalService:
                 self._fanout_asynchronous_catalog()
                 return self._publish_after_mutation(
                     result,
-                    direction_ids=frozenset(),
+                    idea_ids=frozenset(),
                     experiment_ids=frozenset(),
                     record_ids=frozenset(),
                 )
@@ -5226,14 +4731,14 @@ class SupervisorJournalService:
         raise ValueError(f"unsupported Runtime research/report operation: {operation}")
 
 __all__ = [
-    "DIRECTION_CHANGE_SCOPES",
-    "DIRECTION_CLOSURE_FIELDS",
-    "DIRECTION_CLOSURE_OPTIONAL_FIELDS",
-    "DIRECTION_PROPOSAL_FIELDS",
-    "DIRECTION_PROPOSAL_OPTIONAL_FIELDS",
-    "DIRECTION_REVISION_FIELDS",
-    "DIRECTION_REVISION_OPTIONAL_FIELDS",
-    "DIRECTION_UPDATE_FIELDS",
+    "IDEA_CHANGE_SCOPES",
+    "IDEA_CLOSURE_FIELDS",
+    "IDEA_CLOSURE_OPTIONAL_FIELDS",
+    "IDEA_PROPOSAL_FIELDS",
+    "IDEA_PROPOSAL_OPTIONAL_FIELDS",
+    "IDEA_REVISION_FIELDS",
+    "IDEA_REVISION_OPTIONAL_FIELDS",
+    "IDEA_UPDATE_FIELDS",
     "EXPERIMENT_FIELDS",
     "EXPERIMENT_OPTIONAL_FIELDS",
     "SupervisorJournalService",

@@ -12,7 +12,7 @@ originating lineage from Runtime audits instead of treating shared evidence as c
 
 | Operator question | Command |
 |---|---|
-| What is each lineage doing, including Direction/Experiment state and tokens? | `light_lineage_status.py` |
+| What is each lineage doing, including Idea/Experiment state and tokens? | `light_lineage_status.py` |
 | Which evaluated Kernels, observed implementation technologies, and nested submit-kernel decisions did each lineage produce? | `light_kernel_history.py` |
 | Which accepted commit is best by GeoMean and by individual Shape? | `light_kernel_best.py` |
 | How often does each Runtime kind succeed/fail and how long does it take? | `light_runtime_calls.py` |

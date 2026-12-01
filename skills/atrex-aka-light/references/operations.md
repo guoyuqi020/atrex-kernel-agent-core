@@ -123,7 +123,7 @@ aka optimize --repo-root /path/to/atrex-kernel-agent --help
 
 Before constructing an ordinary command, use one independent serial trajectory: carry a patch with
 `workflow.config.search: {}` and ask the user for a positive `--max-iters N`. Do not choose the
-value for them. Direction and Experiment annotations stay disabled and should not burden ordinary
+value for them. Idea and Experiment annotations stay disabled and should not burden ordinary
 launch intake. Expose pooled search or Research module settings only after an explicit user request.
 
 After validation, launch in the background by default. Preserve the Campaign root, launcher log,
@@ -231,17 +231,17 @@ Set `workflow.config.search` to `{}` for serial mode. Then `--max-iters N` count
 
 Agent and Review time limits are unset by default. `--token-budget 0` means no token admission cap. Runtime requests do not pause the Agent by default; independent work may continue and request time counts toward any configured Agent time limit. `agent.config.pause_agent_during_requests=true` opts into suspension and excludes request waits from active time. Agate queue/request/per-Shape timeouts remain independent.
 
-Every archived Direction and Experiment revision is written immediately to the central Campaign
+Every archived Idea and Experiment revision is written immediately to the central Campaign
 Research Library. Each workspace receives an ordinary `research-library/` copy following the configured visibility mode; Bubblewrap overlays that copy read-only:
 synchronous trajectories freeze peer revisions at the last Epoch watermark, while asynchronous
 trajectories see the catalog head immediately. Only `owner_lineage` may revise an identity; peers
 derive a new local record. At synchronization/publication points Light also publishes:
 
-- the corresponding visible Direction and Experiment records with their actual review quality;
+- the corresponding visible Idea and Experiment records with their actual review quality;
 - relevant immutable Gateway Records;
 - peer Agent Git refs;
 - accepted-submission lineage/global winner facts;
-- aggregated Direction queue.
+- aggregated Idea queue.
 
 It does not merge conversations or scratch files and never resets a trajectory to a peer winner. Inspect peer refs with normal Git and explicitly cherry-pick or derive work when useful.
 

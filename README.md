@@ -63,7 +63,7 @@ On supported backends, agents can request an ABBA comparison by passing
 Select them with `--agate-tools env evaluate command profile`, or use `--agate-tools all`
 to also expose `profile`, `dev`, `check`, and `disassemble`. This is a replacement list,
 not an additive flag. Disabled tools are rejected before GPU submission. Wiki,
-Direction/Experiment, and `submit-kernel` keep their independent configuration.
+Idea/Experiment, and `submit-kernel` keep their independent configuration.
 
 
 Choose one final-source policy:

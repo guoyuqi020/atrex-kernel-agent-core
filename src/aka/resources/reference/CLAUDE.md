@@ -37,25 +37,9 @@ operations and request schemas. Do not infer a different workflow from unrelated
 
 ## Runtime and evidence
 
-- Local development and import/API inspection are allowed within workspace permissions. The local
-  environment may lack the target GPU or toolchain. Use `python3 tools/sandbox.py` and
-  `.agents/skills/gpu-measurement/SKILL.md` for target-GPU compilation, execution, evaluation,
-  profiling, and diagnostics. Do not invoke Agate directly or obtain its credentials.
-- `python3 tools/sandbox.py --help` lists the enabled operations. Typed Evaluate selects managed
-  inputs automatically. Use an enabled Command for custom remote probes; it uploads the engineering
-  workspace and returns scratch artifacts. Remote jobs are fresh and stateless, and custom probes
-  do not replace official evaluation evidence.
-- Follow the Session Prompt's Runtime execution policy. When Agent suspension is disabled, independent
-  work may continue while a request is pending. Keep its input files unchanged and collect the same
-  invocation's receipt before using its results; use the backend's task/output facility for background
-  calls. Do not add shell timeouts or duplicate requests. A lost client does not prove that no job ran.
-- Runtime measurement calls return the complete canonical public result and persist the same result as
-  `records/<gateway_record_id>.json`. The file is durable evidence, not a second source that must be
-  opened to recover fields omitted from the Runtime response.
-  Completion does not imply correctness. Reuse matching Records, follow `error.next_action`, and
-  do not add independent retry loops or resubmit an unknown outcome.
-- Env is read-only discovery. Its complete redacted capability data uses the same canonical
-  Runtime result contract and is archived in the central Store; it is not correctness/performance evidence.
+- Use `.agents/skills/gpu-measurement/SKILL.md` to find the enabled measurement tools.
+  Read its shared Runtime rules before the first GPU call, then only the relevant operation Skill.
+  `python3 tools/sandbox.py --help` is the authoritative list of currently enabled operations.
 - Root `PROGRESS.md` is a Runtime-generated, read-only overview of measured results, accepted
   submissions and their per-Shape frontier. It links to `research-library/index.md` when research
   is enabled; Idea and Experiment navigation lives there. Choose the next work yourself from
@@ -64,11 +48,12 @@ operations and request schemas. Do not infer a different workflow from unrelated
 
 ## Research and commit review
 
-- Read `.agents/skills/runtime-records/SKILL.md` for the research modules and request schemas enabled in this
-  Episode. Do not call disabled Direction or Experiment operations or edit their projected files.
+- When research recording is enabled, use `.agents/skills/runtime-records/SKILL.md` to consult,
+  record or revise documents.
 - The persistent optimization Session starts directly from V0. Bring-up, diagnostics, correctness
   work, implementation and optimization all happen in this one conversation and Agent Git history.
-- `submit-kernel` reviews whether an evaluated commit satisfies the selected final-source policy.
+- Read `.agents/skills/submit-kernel/SKILL.md` to submit or revise an evaluated Kernel.
+  `submit-kernel` reviews whether the commit satisfies the selected final-source policy.
   Fast permits declared reproducible compute libraries; Performance requires self-authored core
   compute with Agent-selected DSL; Ultra additionally enforces its configured DSL. Repair and
   evaluate a new commit when the review returns violations.

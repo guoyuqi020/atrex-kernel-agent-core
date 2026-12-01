@@ -24,7 +24,7 @@ describe the versions and environments identified in those documents.
 | --- | --- |
 | [Tool Runtime](supervisor-runtime.md) | Agent-scoped tool authority, GPU/Wiki tools, public results and deadlines |
 | [Measurement records](measurement-records.md) | Source/task identity, deduplication, result queries and GPU recovery |
-| [Research and submissions](design.md) | Versioned Direction/Experiment records and exact-commit submission audit |
+| [Research and submissions](design.md) | Versioned Idea/Experiment records and exact-commit submission audit |
 | [Session observability](session-observability.md) | Shared Agent observations, current configuration and historical capture |
 | [Core plugin framework](plugin-framework.md) | Composition, service contracts, lifecycle and ownership |
 | [Local plugins](plugins.md) | Skill/tool extensions and Runtime invocation paths |

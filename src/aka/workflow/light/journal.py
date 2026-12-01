@@ -13,8 +13,8 @@ class JournalFactory:
 
     def __post_init__(self):
         modules = tuple(self.tool_modules)
-        if len(set(modules)) != len(modules) or set(modules) - {"directions", "experiments"}:
-            raise ValueError("tool_modules may contain only unique directions and experiments")
+        if len(set(modules)) != len(modules) or set(modules) - {"ideas", "experiments"}:
+            raise ValueError("tool_modules may contain only unique ideas and experiments")
         object.__setattr__(self, "tool_modules", modules)
 
     @property
@@ -22,8 +22,8 @@ class JournalFactory:
         return bool(self.tool_modules)
 
     @property
-    def directions_enabled(self) -> bool:
-        return "directions" in self.tool_modules
+    def ideas_enabled(self) -> bool:
+        return "ideas" in self.tool_modules
 
     @property
     def experiments_enabled(self) -> bool:

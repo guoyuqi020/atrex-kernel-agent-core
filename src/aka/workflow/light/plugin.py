@@ -20,7 +20,7 @@ Config = {"type": "object", "properties": {
     "claim_review": {"type": "boolean"},
     "wiki": {"type": "boolean"},
     "wiki_options": {"type": "object"},
-    "tool_modules": {"type": "array", "items": {"type": "string", "enum": ["directions", "experiments"]}},
+    "tool_modules": {"type": "array", "items": {"type": "string", "enum": ["ideas", "experiments"]}},
     "inherit_state": {"type": "boolean"},
     "request_timeout": {"type": "number", "minimum": 0.001},
     "queue_timeout": {"type": "number", "minimum": 0.001},

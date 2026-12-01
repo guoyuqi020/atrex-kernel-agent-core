@@ -39,7 +39,7 @@ lineage 复用时，Record 内的原始 `runtime_request_id` 在整个 Campaign 
 
 | 问题 | 命令 | 主要权威数据 |
 |---|---|---|
-| 每条 lineage 是否活着、在做什么、Direction/Experiment 与 Token 状态 | `light_lineage_status.py` | writer lock、Session capture、Research Store、token ledger |
+| 每条 lineage 是否活着、在做什么、Idea/Experiment 与 Token 状态 | `light_lineage_status.py` | writer lock、Session capture、Research Store、token ledger |
 | 每条 lineage 产生过哪些 passing full Evaluate 与 accepted submission | `light_kernel_history.py` | Measurement Store、Campaign Submission Store、token checkpoints |
 | accepted Kernel 的全局 GeoMean 与逐 Shape 最优 | `light_kernel_best.py` | verified accepted submissions |
 | Runtime Tool 调用次数、成败、耗时及最近调用 | `light_runtime_calls.py` | Runtime lifecycle audit receipts |
@@ -223,8 +223,8 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
 |---|---:|---|
 | `--stale-after SECONDS` | `600` | 没有活跃 Supervisor 请求且最近活动超过此秒数时，将持锁 lineage 标为 `running_no_recent_activity`；只影响分类，不停止进程 |
 | `--lineage NAME` | 全部 | 只返回指定 lineage；可重复 |
-| `--research-limit N` | `50` | 每条 lineage 最多返回 N 条 Direction 和 N 条 Experiment 明细；必须为正整数 |
-| `--all-research` | 关闭 | 返回全部 Direction/Experiment，并覆盖 `--research-limit` |
+| `--research-limit N` | `50` | 每条 lineage 最多返回 N 条 Idea 和 N 条 Experiment 明细；必须为正整数 |
+| `--all-research` | 关闭 | 返回全部 Idea/Experiment，并覆盖 `--research-limit` |
 | `--json` | 关闭 | 缩进 JSON |
 | `--compact` | 关闭 | 单行 JSON |
 
@@ -269,15 +269,15 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
       },
       "runtime_configuration": {"optimization_mode": "ultra", "hardware": "L20D"},
       "research": {
-        "enabled_modules": ["directions", "experiments"],
-        "direction_counts": {"in_progress": 1, "deferred": 2},
-        "directions": [{"direction_id": "direction_...", "status": "in_progress", "local_rank": 1}],
+        "enabled_modules": ["ideas", "experiments"],
+        "idea_counts": {"in_progress": 1, "deferred": 2},
+        "ideas": [{"idea_id": "idea_...", "status": "in_progress", "local_rank": 1}],
         "experiment_count": 3,
         "experiments": [{"experiment_id": "experiment_...", "gateway_record_ids": ["gateway-..."]}],
-        "focus_direction_id": "direction_...",
-        "active_direction_ids": ["direction_..."],
-        "local_direction_queue": ["direction_..."],
-        "shared_direction_queue": ["direction_peer_..."],
+        "focus_idea_id": "idea_...",
+        "active_idea_ids": ["idea_..."],
+        "local_idea_queue": ["idea_..."],
+        "shared_idea_queue": ["idea_peer_..."],
         "last_shared_queue_sync": {"sequence": 27, "origin": {"epoch": 2}},
         "peer_git_refs": {"available": true, "count": 2, "refs": []},
         "claim_reviews": {"count": 4, "quality_counts": {"supported": 3}}
@@ -307,13 +307,13 @@ python3 "$AKA_REPO/observability/light_lineage_status.py" "$CAMPAIGN" [options]
 - `active_sessions[].conversation_path` 与 `latest_session.conversation_path`：主 Agent 捕获对话
   的权威路径；分析“最近在优化什么”时默认只读取该 JSONL 的最后 100 条事件。
 - `supervisor_activity`：最近或当前的权威 Runtime 请求。`active=true` 时包含 operation、
-  state 和已运行时间；`record-experiment` / `update-direction` 的长请求会投影为
+  state 和已运行时间；`record-experiment` / `record-idea` 的长请求会投影为
   `claim_review`。已完成的后台 Runtime 请求也会更新 lineage 的最近活动时间。
 - `runtime_configuration`：实际 Runtime 配置快照；用于确认 mode、hardware、timeout、
   shape batch 等，不应用启动命令猜测。新 Campaign 从顶层 `campaign.json` 读取；
   独立 `runtime-config.json` 仅作为旧 Campaign 的只读兼容输入。
-- `details_truncated`：Direction/Experiment 是否因限制被截断。
-- `local_direction_queue` 与 `shared_direction_queue`：本地偏好与同伴广播队列，不能
+- `details_truncated`：Idea/Experiment 是否因限制被截断。
+- `local_idea_queue` 与 `shared_idea_queue`：本地偏好与同伴广播队列，不能
   据此声称 Agent 已采纳同伴实现。
 - `peer_git_refs`：导入的只读同伴 Git refs；不代表当前 HEAD 被修改。
 - `tokens.main_agent`、`tokens.reviews`、`tokens.all_paths`：分别为主 Agent、独立
@@ -893,17 +893,17 @@ export_light_gateway_record.py
   → 该逻辑请求的 Runtime 请求 + 全部 Agate 尝试 + Agent 实际回执
 ```
 
-### 11.5 判断 Direction/Experiment 是否工作
+### 11.5 判断 Idea/Experiment 是否工作
 
 查看 `light_lineage_status.py`：
 
 1. `enabled_modules` 是否符合启动配置；
-2. Direction lifecycle 与 local/shared rank 是否变化；
+2. Idea lifecycle 与 local/shared rank 是否变化；
 3. Experiment 是否有 `gateway_record_ids` 和 candidate commit；
 4. `claim_reviews.quality_counts` 是否长期只有 partially supported/unreviewed；
 5. `last_shared_queue_sync` 和 `peer_git_refs` 是否在同步边界更新。
 
-Review 通过不等于 Kernel 被接受；Experiment supported 也不等于 Direction 应关闭。
+Review 通过不等于 Kernel 被接受；Experiment supported 也不等于 Idea 应关闭。
 
 ## 12. Token 解释
 
@@ -924,7 +924,7 @@ Review 通过不等于 Kernel 被接受；Experiment supported 也不等于 Dire
 - `total_tokens` 采用 Provider/Session 的总量口径；
 - `reasoning_tokens` 是 breakdown，不能再次加到 `total_tokens`；
 - `main_agent` 与 `reviews` 分开；`all_paths` 才是全部路径合计；
-- Review 还可按 `final_source_policy_review`、`direction_claim_review`、
+- Review 还可按 `final_source_policy_review`、`idea_claim_review`、
   `experiment_claim_review`、`supplemental_numerical_review` 细分；
 - `measurement=exact`：全部来自原生精确计数；
 - `estimated`：Provider 无计数，使用最终 conversation 尽力估计；

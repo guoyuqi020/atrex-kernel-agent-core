@@ -16,15 +16,12 @@ from aka.workflow.light.long_horizon.output_limit import (
     EPISODE_COMPLETION_INSTRUCTION,
     dependency_policy_recovery_prompt,
     output_limit_continuation_prompt,
+    OutputLimitProgress,
 )
 from aka.agent.adapter import DEFAULT_BACKEND_REGISTRY
 from aka.agent.process import (
     OUTPUT_LIMIT_EXIT_STATUS,
     OUTPUT_LIMIT_INTERRUPT_MARKER,
-)
-from aka.agent.claude_tools import (
-    claim_outer_output_limit_recovery,
-    output_limit_recovery_count,
 )
 from aka.workflow.light.orchestration.infrastructure_retry import InfrastructureUnavailable
 from aka.workflow.light.orchestration.constants import DEFAULT_OUTPUT_LIMIT_RECOVERY_RETRIES
@@ -187,6 +184,7 @@ class LongSessionRunner:
             resume_count = 0
             invocations: list[InvocationObservation] = []
             output_limit_recoveries = 0
+            output_progress = OutputLimitProgress(workspace)
             dependency_policy_recoveries = 0
             terminal_failure_kind: str | None = None
             next_prompt = prompt
@@ -274,10 +272,6 @@ class LongSessionRunner:
                         and turn.session_id != recorded_session_id):
                     record_session(turn.session_id)
                     recorded_session_id = turn.session_id
-                output_limit_recoveries = max(
-                    output_limit_recoveries,
-                    output_limit_recovery_count(workspace, session_id),
-                )
                 failure_kind, provider_error_code = (
                     DEFAULT_BACKEND_REGISTRY.create(
                         self.agent_cli
@@ -444,11 +438,17 @@ class LongSessionRunner:
                     if failure_kind == "output_limit":
                         completion_diagnosis = (
                             "Claude max_output_tokens: response output limit exceeded; "
-                            f"{output_limit_recoveries}/{output_limit_recovery_retries} "
-                            "same-session recoveries used"
+                            f"{output_limit_recoveries} same-session recoveries used"
                         )
-                        if (exit_status not in {1, OUTPUT_LIMIT_EXIT_STATUS}
-                                or output_limit_recoveries >= output_limit_recovery_retries):
+                        stalled = output_progress.observe(stdout)
+                        if exit_status not in {1, OUTPUT_LIMIT_EXIT_STATUS}:
+                            break
+                        if stalled >= max(1, output_limit_recovery_retries + 1):
+                            terminal_failure_kind = "output_limit_no_progress"
+                            completion_diagnosis = (
+                                f"output_limit_no_progress: {stalled} consecutive truncated "
+                                "responses without completed tools or source changes; Session preserved"
+                            )
                             break
                         if not native.supports_resume or not active_session_id:
                             completion_diagnosis += (
@@ -462,20 +462,7 @@ class LongSessionRunner:
                                 and total_tokens >= remaining_token_budget):
                             completion_diagnosis += f"; {stage_name} token budget exhausted"
                             break
-                        claimed = claim_outer_output_limit_recovery(
-                            workspace,
-                            session_id,
-                            f"{active_session_id}:{attempt}",
-                            output_limit_recovery_retries,
-                        )
-                        # A state-file failure must not turn a recoverable
-                        # terminal API error into a dead end. The in-memory
-                        # count still bounds this controller invocation.
-                        output_limit_recoveries = (
-                            claimed
-                            if claimed is not None
-                            else output_limit_recoveries + 1
-                        )
+                        output_limit_recoveries += 1
                         next_prompt = output_limit_continuation_prompt(
                             output_limit_recoveries, output_limit_recovery_retries,
                             stage_name=stage_name,
@@ -488,7 +475,7 @@ class LongSessionRunner:
                         purpose = "output_limit_recovery"
                         print(f"[long-horizon] max_output_tokens; preserving {stage_name} draft; "
                               "same-session continuation "
-                              f"{output_limit_recoveries}/{output_limit_recovery_retries}",
+                              f"{output_limit_recoveries}; consecutive no-progress={stalled}",
                               flush=True)
                         continue
                     transient_api_error = (

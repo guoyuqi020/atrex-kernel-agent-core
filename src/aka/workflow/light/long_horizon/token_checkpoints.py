@@ -97,7 +97,7 @@ def _review_rows(audit_root: Path, occurred_at: datetime) -> tuple[list[dict], l
             "source": value.get("source"),
         })
     # Read-only compatibility for Campaigns created before Reviews were bound
-    # directly to Direction/Experiment revisions and submissions.
+    # directly to Idea/Experiment revisions and submissions.
     for path in sorted((audit_root / "review-usage").glob("*/*.json")):
         try:
             value = _json(path)

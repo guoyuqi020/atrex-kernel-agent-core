@@ -550,7 +550,7 @@ def supervisor_research_catalog_root(workspace: Path) -> Path:
 
 
 def supervisor_research_library_root(workspace: Path) -> Path:
-    """Return the one canonical Direction/Experiment library for the Campaign.
+    """Return the one canonical Idea/Experiment library for the Campaign.
 
     Agent workspaces contain disposable, visibility-filtered copies of this
     tree.  The canonical bytes live once at Campaign scope; the Catalog keeps

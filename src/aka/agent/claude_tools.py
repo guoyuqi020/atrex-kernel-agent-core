@@ -25,7 +25,8 @@ concrete modification or targeted probe and complete it. If you have several use
 write a short checklist into a scratch file so they survive, then implement and verify them one at
 a time. Keep each response concise and save progress to files before moving to the next item.
 
-This is output-limit continuation {retry}/{maximum}."""
+This is output-limit continuation {retry}. Save your current judgment to scratch, then execute
+one minimal implementation or targeted probe before more extended analysis."""
 
 
 def _control_root(workspace):

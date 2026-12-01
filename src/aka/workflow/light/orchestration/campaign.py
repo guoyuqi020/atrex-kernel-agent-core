@@ -472,9 +472,9 @@ class Campaign:
         source = Path(evidence_root).resolve(strict=True)
         from aka.core.filesystem import read_regular_bytes
         target = json.loads(read_regular_bytes(source / "submissions" / "target.json"))
-        identity = target.get("direction_id") or target.get("experiment_id")
+        identity = target.get("idea_id") or target.get("experiment_id")
         if not identity:
-            raise ValueError("Reviewed claim requires a stable Direction/Experiment ID")
+            raise ValueError("Reviewed claim requires a stable Idea/Experiment ID")
         root = review_root(supervisor_measurement_root(self.workspace), identity)
         with reviewer_workspace(root) as workspace:
             shutil.copytree(source, workspace, dirs_exist_ok=True)
@@ -504,7 +504,7 @@ class Campaign:
             evidence_manifest = None
         if isinstance(evidence_manifest, dict):
             candidate_type = evidence_manifest.get("claim_type")
-            if candidate_type in {"direction", "experiment"}:
+            if candidate_type in {"idea", "experiment"}:
                 claim_type = candidate_type
         # Valid Runtime evidence always identifies the claim type. Keep the
         # legacy bucket only for old/manual review bundles that predate that

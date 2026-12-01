@@ -96,7 +96,7 @@ The UI uses these GET endpoints, which also support verifying a particular view:
 | Endpoint | Content |
 |---|---|
 | `/api/summary` | Overall snapshot and capture timestamp |
-| `/api/lineages` | Lineages, current work, Direction/Experiment and tokens |
+| `/api/lineages` | Lineages, current work, Idea/Experiment and tokens |
 | `/api/kernels` | Full Evaluates and associated Submission history |
 | `/api/winners` | Best accepted submissions |
 | `/api/runtime-calls?kind=evaluate&status=failed&last=10` | Recent failed Evaluate Runtime calls |

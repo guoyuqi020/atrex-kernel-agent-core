@@ -72,9 +72,9 @@ def snapshot(
         if selected_lineages and scope not in selected_lineages:
             continue
         board = research_by_scope.get(scope, {})
-        directions = board.get("directions", [])
+        ideas = board.get("ideas", [])
         experiments = board.get("experiments", [])
-        visible_directions = directions if research_limit is None else directions[:research_limit]
+        visible_ideas = ideas if research_limit is None else ideas[:research_limit]
         visible_experiments = experiments if research_limit is None else experiments[-research_limit:]
         recorded_sessions = [
             session
@@ -114,19 +114,19 @@ def snapshot(
                 "research": {
                     "enabled_modules": board.get("enabled_modules"),
                     "revision": board.get("revision", 0),
-                    "direction_counts": board.get("direction_counts", {}),
-                    "directions": visible_directions,
-                    "direction_total": len(directions),
+                    "idea_counts": board.get("idea_counts", {}),
+                    "ideas": visible_ideas,
+                    "idea_total": len(ideas),
                     "experiment_count": board.get("experiment_count", 0),
                     "experiments": visible_experiments,
                     "details_truncated": {
-                        "directions": len(visible_directions) < len(directions),
+                        "ideas": len(visible_ideas) < len(ideas),
                         "experiments": len(visible_experiments) < len(experiments),
                     },
-                    "focus_direction_id": board.get("focus_direction_id"),
-                    "active_direction_ids": board.get("active_direction_ids", []),
-                    "local_direction_queue": board.get("local_direction_queue", []),
-                    "shared_direction_queue": board.get("shared_direction_queue", []),
+                    "focus_idea_id": board.get("focus_idea_id"),
+                    "active_idea_ids": board.get("active_idea_ids", []),
+                    "local_idea_queue": board.get("local_idea_queue", []),
+                    "shared_idea_queue": board.get("shared_idea_queue", []),
                     "last_shared_queue_sync": board.get("last_shared_queue_sync"),
                     "peer_git_refs": board.get("peer_git_refs"),
                     "claim_reviews": board.get(
@@ -156,7 +156,7 @@ def render(value: dict) -> str:
     rows = []
     for item in value["lineages"]:
         runtime, research, tokens = item["runtime"], item["research"], item["tokens"]
-        directions = research["direction_counts"]
+        ideas = research["idea_counts"]
         rows.append(
             [
                 item["lineage"],
@@ -173,10 +173,9 @@ def render(value: dict) -> str:
                     if isinstance(runtime.get("supervisor_activity"), dict)
                     else None
                 ),
-                directions.get("proposed", 0),
-                directions.get("in_progress", 0),
-                directions.get("deferred", 0) + directions.get("blocked", 0),
-                directions.get("completed", 0) + directions.get("abandoned", 0),
+                ideas.get("open", 0),
+                ideas.get("paused", 0),
+                ideas.get("closed", 0),
                 research.get("experiment_count"),
                 tokens["main_agent"].get("total_tokens"),
                 tokens["reviews"].get("total_tokens"),
@@ -195,10 +194,9 @@ def render(value: dict) -> str:
                     "Episode",
                     "Sessions",
                     "Supervisor",
-                    "Proposed",
-                    "Active Dir",
-                    "Paused Dir",
-                    "Closed Dir",
+                    "Open Ideas",
+                    "Paused Ideas",
+                    "Closed Ideas",
                     "Experiments",
                     "Agent Tokens",
                     "Review Tokens",
@@ -215,8 +213,8 @@ def parse_args(argv=None):
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--stale-after", type=float, default=600.0)
     parser.add_argument("--lineage", action="append", default=[], help="lineage scope; repeatable")
-    parser.add_argument("--research-limit", type=int, default=50, help="maximum Direction and Experiment detail rows per lineage")
-    parser.add_argument("--all-research", action="store_true", help="return every Direction and Experiment row")
+    parser.add_argument("--research-limit", type=int, default=50, help="maximum Idea and Experiment detail rows per lineage")
+    parser.add_argument("--all-research", action="store_true", help="return every Idea and Experiment row")
     add_output_arguments(parser)
     return parser.parse_args(argv)
 

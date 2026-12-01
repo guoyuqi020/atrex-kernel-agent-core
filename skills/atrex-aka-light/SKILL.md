@@ -54,7 +54,7 @@ nearby checkout:
 7. **Run length.** The ordinary launch is one independent trajectory, not three-line pooled
    search. Require the user to choose a positive `--max-iters N`; `N` is the number of Episode
    audit segments, not the number of Kernel versions or Evaluates. Do not preselect `1`, `5`, `20`,
-   or any other value for a smoke run. Direction and Experiment annotations remain disabled and
+   or any other value for a smoke run. Idea and Experiment annotations remain disabled and
    are not part of ordinary launch intake. Only when the user explicitly requests advanced pooled
    search or Research annotations should you expose and collect those additional settings. An
    ordinary launch creates one Campaign repeat; ask for a repeat count only when the user requests
@@ -69,7 +69,7 @@ nearby checkout:
 
 When any required value is missing, pause the launch and ask one concise question containing the missing fields. A suitable prompt is:
 
-> 启动前请逐项选择：① Agate AK/SK 的安全注入方式（将 `AGATE_AK`、`AGATE_SK` 预先放入 Supervisor 环境，不要在聊天中粘贴明文）；② 已有 canonical `atrex-bench` 路径，或从 `https://github.com/alibaba/atrex-bench` clone 到哪个自选路径；③ Agate 的确切目标 GPU token，例如 `L20N` 或 `L20D`，示例不是默认值；④ Agent CLI：`claude`（Claude Code）、`codex`、`qodercli`、`pi` 或 `dsh`；⑤ 优化模式：`fast`（允许声明清楚的外部核心实现）、`performance`（核心计算自行实现，Agent 选 DSL）或 `ultra`（核心计算自行实现并固定用户指定 DSL），Ultra 还需选择 DSL；⑥ Agent 边界：`light`（原生进程）或 `light-sandbox`（Bubblewrap），后者还需选择 `private` 或 `host`，Aone Sandbox 只支持 `host`；⑦ 单线独立运行多少个 Episode audit segment，即明确给出正整数 `max-iters`；⑧ 是否通过 `--agent-reference-paths` 提供一个或多个参考知识目录，或明确选择 `none`。Bubblewrap 下为只读挂载；原生 `light` 无法阻止 Agent 修改原目录，使用前必须自行保留原始副本。Direction/Experiment 默认关闭，普通启动不询问；只有明确要求高级 Research 或多线搜索时才展开相关选项。未明确选择时不会根据最小试跑、Mac 环境或 CLI 默认值启动。
+> 启动前请逐项选择：① Agate AK/SK 的安全注入方式（将 `AGATE_AK`、`AGATE_SK` 预先放入 Supervisor 环境，不要在聊天中粘贴明文）；② 已有 canonical `atrex-bench` 路径，或从 `https://github.com/alibaba/atrex-bench` clone 到哪个自选路径；③ Agate 的确切目标 GPU token，例如 `L20N` 或 `L20D`，示例不是默认值；④ Agent CLI：`claude`（Claude Code）、`codex`、`qodercli`、`pi` 或 `dsh`；⑤ 优化模式：`fast`（允许声明清楚的外部核心实现）、`performance`（核心计算自行实现，Agent 选 DSL）或 `ultra`（核心计算自行实现并固定用户指定 DSL），Ultra 还需选择 DSL；⑥ Agent 边界：`light`（原生进程）或 `light-sandbox`（Bubblewrap），后者还需选择 `private` 或 `host`，Aone Sandbox 只支持 `host`；⑦ 单线独立运行多少个 Episode audit segment，即明确给出正整数 `max-iters`；⑧ 是否通过 `--agent-reference-paths` 提供一个或多个参考知识目录，或明确选择 `none`。Bubblewrap 下为只读挂载；原生 `light` 无法阻止 Agent 修改原目录，使用前必须自行保留原始副本。Idea/Experiment 默认关闭，普通启动不询问；只有明确要求高级 Research 或多线搜索时才展开相关选项。未明确选择时不会根据最小试跑、Mac 环境或 CLI 默认值启动。
 
 After the user answers, validate the checkout markers, supported operator input, non-empty credential presence, target platform, selected and authenticated Agent CLI, explicitly selected optimization mode, any Ultra DSL, explicitly selected Agent boundary, whether the selected host supports the chosen proc mode, optional reference directories, and the complete explicit search schedule before creating remote work or a Campaign workspace. Never start `private` proc mode inside an Aone Sandbox. In Aone, ask the user to accept `host` or choose no inner Agent Sandbox; do not silently select `host`. For native `light`, confirm that the reference-directory warning was shown; Light cannot make those originals read-only.
 
@@ -109,7 +109,7 @@ The checkout later supplied through `--repo-root` must match the installed wheel
 1. Light prepares initial source and a common Agent Git root; initial-source evaluation is optional and Agent-requested.
 2. Each trajectory receives one persistent workspace, Agent conversation and Agent-owned Git repository.
 3. An Episode is only an audit segment created when the Agent stops; the next Episode inherits the same conversation, workspace and Git history.
-4. The Agent may probe, edit, commit, Evaluate, Profile, Check, Disassemble, use Dev/Command, and manage optional Direction/Experiment records throughout the Session.
+4. The Agent may probe, edit, commit, Evaluate, Profile, Check, Disassemble, use Dev/Command, and manage optional Idea/Experiment records throughout the Session.
 5. The Agent decides when an exact commit is ready to serve as a final implementation for the current mode. It may then call `submit-kernel`; this is not required after every Evaluate and requires a passing standard full Evaluate with complete per-Shape performance for the clean commit.
 6. `submit-kernel` reviews the exact commit against the selected mode's final-source policy. Its first receipt returns a stable Submission ID and immutable `v1`; repaired, fully evaluated commits may revise that identity as `v2`, `v3`, and so on. It does not end the Session, run automatic terminal ABBA, compare against a promotion threshold, roll back source, or modify Agent Git.
 7. Accepted submissions with eligible full-Evaluate evidence determine lineage winners, optional global winners and the accepted-submission Pareto frontier.
@@ -172,7 +172,7 @@ configuration with these available fields; the values below are a three-trajecto
 The default empty `workflow.config.search` selects serial mode. In serial mode `--max-iters N` is
 the user-selected number of Episode audit segments. Pooled mode uses
 `epochs × trajectories × episodes_per_trajectory` and does not use `--max-iters` as its segment
-count. Direction and Experiment annotations default to disabled.
+count. Idea and Experiment annotations default to disabled.
 
 Episode active time is intentionally unbounded. There is no `workflow.config.episode_timeout_seconds` option. The Agent stops naturally or through operator cancellation/session revocation. A positive Campaign token budget is checked at invocation boundaries; it is not a wall-clock watchdog. `--token-budget 0` disables that cap. An optional `agent.config.timeout_seconds` bounds individual provider invocations; it is unset by default. Agate request, queue and per-Shape execution budgets are separate.
 Runtime requests leave the Agent runnable by default (`agent.config.pause_agent_during_requests=false`). Background calls can overlap independent work; each uses frozen source/input bytes. Waiting counts toward an explicitly configured provider invocation limit. Set the option to `true` only when process suspension is desired.
@@ -187,12 +187,12 @@ Session capture and Runtime audit under `lineages/tNNNN/`; there are no Episode 
 common Agent V0 Git root lives once under `bootstrap/agent-v0.{bundle,json}`; there is no
 Campaign-level `peer-git/` or lineage `git-sharing/` wrapper. Immutable
 Gateway Records live once in the Campaign Measurement Store,
-Direction/Experiment versions live once in the Campaign Research Library, and every submit-kernel
+Idea/Experiment versions live once in the Campaign Research Library, and every submit-kernel
 decision lives once under Campaign `submissions/`. Each Agent workspace receives ordinary
 visibility-filtered Library files. Bubblewrap overlays that subtree read-only; native-mode changes
 are disposable and repaired on refresh. At synchronization boundaries Light publishes every
-archived Direction/Experiment identity with its actual review quality, relevant Gateway Record
-IDs, peer Agent Git refs, accepted-submission winners and the aggregated Direction queue. Review
+archived Idea/Experiment identity with its actual review quality, relevant Gateway Record
+IDs, peer Agent Git refs, accepted-submission winners and the aggregated Idea queue. Review
 quality controls evidentiary weight, not visibility. Light does not merge scratch files or
 conversations or rewrite another trajectory's checkout.
 
@@ -218,7 +218,7 @@ aka optimize --repo-root /path/to/atrex-kernel-agent \
 
 The search patch is mandatory for an ordinary Skill-constructed new launch and contains explicit
 serial `search: {}`. Replace the serial placeholder with the user's `--max-iters N`. This creates
-one independent trajectory. Do not expose Direction/Experiment or pooled-search settings unless
+one independent trajectory. Do not expose Idea/Experiment or pooled-search settings unless
 the user explicitly asks for those advanced features.
 
 Run a new Campaign as a durable background task by default unless the user explicitly asks for an
@@ -319,3 +319,29 @@ views expose `evidence_health`. In Agate timing, `queue_seconds` is queue time a
 | CLI flags, defaults and patches | [Configuration](references/configuration.md) |
 | Launch, modes, V0, persistent Episodes, resume and cleanup | [Operations](references/operations.md) |
 | Live state, Agate, tokens, winners and evidence export | [Observability](references/observability.md) |
+
+## Idea and Experiment documents
+
+Research modules are `ideas` and `experiments` (formerly Direction is now Idea).
+When enabled, Agents save free-form Markdown with `record-idea --document FILE.md` or
+`record-experiment --document FILE.md`. `--id` saves a new immutable version. No mandatory
+objective/plan/interpretation schema or propose/start/closure protocol is required.
+Idea status is an optional reversible `open`, `paused` or `closed` annotation. Experiments may
+be unassociated or relinked to any visible Idea. Drafts remain Agent-editable; published versions,
+attachments and Gateway evidence stay read-only. Review, if enabled, annotates rather than blocks
+archival. Peer ownership and synchronous Epoch/asynchronous visibility remain unchanged.
+
+Before revising an Idea or Experiment, the Agent reads the highest visible numeric `vN` and its
+sibling metadata, copies that version's Markdown to a fresh scratch file, edits it and saves using
+the same ID. It must not depend on remembering the original draft path. Archived Markdown is the
+exact authored body; sibling Idea/Experiment JSON stores metadata only, never a duplicate
+`content` field. Evidence links remain in that metadata.
+
+Research navigation starts at `research-library/index.md` (type, ID, title, latest visible version,
+document link). Each Idea's `attempts.md` lists its linked Experiments using the same compact
+index format, without copied findings or prediction columns. Unassociated Experiments remain
+listed in the library index. Both indexes respect the lineage's current visibility watermark.
+
+Research guidance is loaded on demand from the installed `runtime-records` Skill, with separate
+Idea and Experiment writing examples. The installed `submit-kernel` Skill owns final-source
+submission and revision instructions and remains available when research recording is disabled.

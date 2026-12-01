@@ -11,7 +11,7 @@ Report, for every selected lineage:
 - the current Episode/phase and completed Episode count;
 - the active Agent or Supervisor operation and its elapsed time;
 - recent activity or silence;
-- Direction/Experiment counts and focus;
+- Idea/Experiment counts and focus;
 - main-Agent, Review, and total token usage with measurement quality;
 - concrete failures or evidence gaps that materially affect progress.
 
@@ -69,8 +69,8 @@ change Campaign files to work around an import error.
 |---|---:|---|
 | `--stale-after SECONDS` | `600` | Classify a lock-owning lineage with no active Supervisor request and no recent activity as `running_no_recent_activity`; it does not stop anything |
 | `--lineage NAME` | all | Select a lineage such as `t0001`; repeatable |
-| `--research-limit N` | `50` | Maximum Direction and Experiment detail rows per lineage |
-| `--all-research` | off | Return all Direction/Experiment rows; use only when necessary |
+| `--research-limit N` | `50` | Maximum Idea and Experiment detail rows per lineage |
+| `--all-research` | off | Return all Idea/Experiment rows; use only when necessary |
 | `--json` | off | Emit indented structured JSON |
 | `--compact` | off | Emit one-line JSON and imply `--json` |
 
@@ -97,9 +97,9 @@ is insufficient. Neither proves a Kernel failure.
 
 ## Interpret research and tokens
 
-- `research.enabled_modules` confirms whether Direction and/or Experiment recording is enabled.
-- `direction_counts`, `active_direction_ids`, and `focus_direction_id` describe local work state.
-- `local_direction_queue` and `shared_direction_queue` are preferences, not proof that peer code
+- `research.enabled_modules` confirms whether Idea and/or Experiment recording is enabled.
+- `idea_counts`, `active_idea_ids`, and `focus_idea_id` describe local work state.
+- `local_idea_queue` and `shared_idea_queue` are preferences, not proof that peer code
   was adopted.
 - `last_shared_queue_sync` and `peer_git_refs` show publication/import state.
 - `claim_reviews.quality_counts` describes Review outcomes; Review acceptance is not Kernel

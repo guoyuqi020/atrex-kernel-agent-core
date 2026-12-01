@@ -52,7 +52,7 @@ from aka.workflow.light.support.paths import (
     runtime_audit_files,
 )
 from aka.workflow.light.host.journal import (
-    _public_direction,
+    _public_idea,
     _public_experiment,
     project_campaign_research_library,
     shared_research_path,
@@ -65,7 +65,7 @@ from aka.workflow.light.search_git import (
 from aka.workflow.light.research import ResearchStore
 
 
-_OPEN_DIRECTION_STATUSES = {"proposed", "in_progress", "deferred", "blocked"}
+_OPEN_IDEA_STATUSES = {"open", "paused"}
 
 
 def _visible_claim_record_ids(value: object) -> set[str]:
@@ -78,21 +78,21 @@ def _visible_claim_record_ids(value: object) -> set[str]:
     return {record_id for record_id in record_ids if isinstance(record_id, str)}
 
 
-def _aggregate_direction_queue(research_states, directions, inherited_queue=()):
+def _aggregate_idea_queue(research_states, ideas, inherited_queue=()):
     """Merge trajectory-local rankings without letting the last writer win.
 
     Rank is normalized inside each trajectory before averaging so a longer
     local queue does not carry a larger numeric penalty.  A trajectory that
-    has not observed a newly proposed Direction casts no vote for it instead
+    has not observed a newly proposed Idea casts no vote for it instead
     of implicitly ranking it last.  Deterministic ties prefer broader
-    agreement, then the lower mean raw rank, then the stable Direction ID.
+    agreement, then the lower mean raw rank, then the stable Idea ID.
     """
     open_ids = {
-        direction_id
-        for direction_id, direction in directions.items()
-        if direction.get("status") in _OPEN_DIRECTION_STATUSES
+        idea_id
+        for idea_id, idea in ideas.items()
+        if idea.get("status") in _OPEN_IDEA_STATUSES
     }
-    votes = {direction_id: [] for direction_id in open_ids}
+    votes = {idea_id: [] for idea_id in open_ids}
     for trajectory, state in sorted(research_states.items()):
         # Only the trajectory's independently maintained writable queue is a
         # vote. ``shared_queue`` is the result of an earlier aggregation; using
@@ -101,39 +101,39 @@ def _aggregate_direction_queue(research_states, directions, inherited_queue=()):
         raw_queue = state.get("queue", [])
         if not isinstance(raw_queue, list):
             raise RuntimeError(
-                f"Trajectory {trajectory} has an invalid Direction queue"
+                f"Trajectory {trajectory} has an invalid Idea queue"
             )
         queue = []
-        for direction_id in raw_queue:
-            if direction_id in open_ids and direction_id not in queue:
-                queue.append(direction_id)
+        for idea_id in raw_queue:
+            if idea_id in open_ids and idea_id not in queue:
+                queue.append(idea_id)
         denominator = max(len(queue) - 1, 1)
-        for offset, direction_id in enumerate(queue):
-            votes[direction_id].append((offset / denominator, offset + 1))
+        for offset, idea_id in enumerate(queue):
+            votes[idea_id].append((offset / denominator, offset + 1))
 
     inherited_rank = {
-        direction_id: rank
-        for rank, direction_id in enumerate(inherited_queue)
-        if direction_id in open_ids
+        idea_id: rank
+        for rank, idea_id in enumerate(inherited_queue)
+        if idea_id in open_ids
     }
 
-    def rank(direction_id):
-        observed = votes[direction_id]
+    def rank(idea_id):
+        observed = votes[idea_id]
         if not observed:
             # A previously published queue is only a deterministic tiebreaker
-            # for Directions that received no fresh local vote. It is never
+            # for Ideas that received no fresh local vote. It is never
             # counted as another trajectory vote, so inherited ordering cannot
             # amplify itself across Epochs.
             return (
                 1.0,
                 0,
                 float("inf"),
-                inherited_rank.get(direction_id, float("inf")),
-                direction_id,
+                inherited_rank.get(idea_id, float("inf")),
+                idea_id,
             )
         mean_normalized = sum(item[0] for item in observed) / len(observed)
         mean_raw = sum(item[1] for item in observed) / len(observed)
-        return (mean_normalized, -len(observed), mean_raw, float("inf"), direction_id)
+        return (mean_normalized, -len(observed), mean_raw, float("inf"), idea_id)
 
     return sorted(open_ids, key=rank)
 
@@ -335,9 +335,9 @@ class EpisodeSearchDriver:
         root = supervisor_campaign_root(child.workspace)
         state = ResearchStore(root / "research").read_through_episode(episode)
         return {
-            "directions": {
-                key: _public_direction(value)
-                for key, value in state.get("directions", {}).items()
+            "ideas": {
+                key: _public_idea(value)
+                for key, value in state.get("ideas", {}).items()
                 if isinstance(key, str) and isinstance(value, dict)
             },
             "experiments": [
@@ -351,8 +351,8 @@ class EpisodeSearchDriver:
     def _local_research_origins(child, terminal_episode, trajectory):
         root = supervisor_campaign_root(child.workspace) / "research"
         state = ResearchStore(root).read_through_episode(terminal_episode)
-        result = {"directions": {}, "experiments": {}}
-        for collection in ("directions", "experiments"):
+        result = {"ideas": {}, "experiments": {}}
+        for collection in ("ideas", "experiments"):
             values = state.get(collection, {})
             if not isinstance(values, dict):
                 continue
@@ -591,9 +591,9 @@ class EpisodeSearchDriver:
         try:
             previous = read_state(manifest_path)
         except FileNotFoundError:
-            previous = {"directions": {}, "experiments": {}, "records": {}}
-        direction_rows = {
-            number: dict(projection["directions"])
+            previous = {"ideas": {}, "experiments": {}, "records": {}}
+        idea_rows = {
+            number: dict(projection["ideas"])
             for number, projection in projections.items()
         }
         experiment_rows = {
@@ -603,18 +603,18 @@ class EpisodeSearchDriver:
             }
             for number, projection in projections.items()
         }
-        directions, direction_origins = self._merge_named(
-            direction_rows,
-            previous.get("directions", {}),
-            {number: value["directions"] for number, value in local_origins.items()},
+        ideas, idea_origins = self._merge_named(
+            idea_rows,
+            previous.get("ideas", {}),
+            {number: value["ideas"] for number, value in local_origins.items()},
             job_rows,
-            "Direction",
+            "Idea",
         )
-        for direction_id, direction in directions.items():
-            trajectory = direction_origins.get(direction_id, {}).get("trajectory")
+        for idea_id, idea in ideas.items():
+            trajectory = idea_origins.get(idea_id, {}).get("trajectory")
             if type(trajectory) is int and trajectory > 0:
-                direction["owner_lineage"] = f"T{trajectory}"
-                direction.pop("proposed_by", None)
+                idea["owner_lineage"] = f"T{trajectory}"
+                idea.pop("proposed_by", None)
         experiments, experiment_origins = self._merge_named(
             experiment_rows,
             previous.get("experiments", {}),
@@ -641,9 +641,9 @@ class EpisodeSearchDriver:
             )
             for number, store in research_stores.items()
         }
-        research_queue = _aggregate_direction_queue(
+        research_queue = _aggregate_idea_queue(
             research_states,
-            directions,
+            ideas,
             inherited_queue=previous.get("research_queue", []),
         )
 
@@ -681,12 +681,12 @@ class EpisodeSearchDriver:
         # The manifest audits the union of current claim-linked evidence. Each
         # receiving lineage is filtered again below using its own visible claim
         # projection, so this union never becomes an Agent visibility grant.
-        for direction_id, direction in directions.items():
-            owner = direction_origins.get(direction_id, {}).get("trajectory")
+        for idea_id, idea in ideas.items():
+            owner = idea_origins.get(idea_id, {}).get("trajectory")
             if type(owner) is not int or owner <= 0:
                 continue
-            for record_id in _visible_claim_record_ids(direction):
-                publish_record(record_id, owner, "visible_direction_reference")
+            for record_id in _visible_claim_record_ids(idea):
+                publish_record(record_id, owner, "visible_idea_reference")
         for experiment_id, experiment in experiments.items():
             owner = experiment_origins.get(experiment_id, {}).get("trajectory")
             if type(owner) is not int or owner <= 0:
@@ -695,7 +695,7 @@ class EpisodeSearchDriver:
                 publish_record(record_id, owner, "visible_experiment_reference")
 
         # Also share standard full Evaluates that passed correctness and carry
-        # complete per-Shape performance. Direction/Experiment references do
+        # complete per-Shape performance. Idea/Experiment references do
         # not widen visibility, and diagnostic/partial results remain local.
         for number, state in research_states.items():
             lineage = state.get("lineages", {}).get(f"T{number}", {})
@@ -764,7 +764,7 @@ class EpisodeSearchDriver:
                     ) from error
 
         research_value = {
-            "directions": directions,
+            "ideas": ideas,
             "experiments": [experiments[key] for key in sorted(experiments)],
             "gateway_record_ids": sorted(record_origins),
             "gateway_record_reasons": {
@@ -785,26 +785,26 @@ class EpisodeSearchDriver:
         }
         for number, child in sorted(self.children.items()):
             destination_root = supervisor_campaign_root(child.workspace)
-            visible_directions = {
+            visible_ideas = {
                 key: dict(
                     value,
                     **(
-                        {"owner": f"T{direction_origins[key]['trajectory']}"}
-                        if value.get("status") == "in_progress"
+                        {"owner": f"T{idea_origins[key]['trajectory']}"}
+                        if value.get("status") == "open"
                         else {}
                     ),
                 )
-                for key, value in directions.items()
-                if direction_origins[key]["trajectory"] != number
+                for key, value in ideas.items()
+                if idea_origins[key]["trajectory"] != number
             }
             visible_experiments = [
                 experiments[key] for key in sorted(experiments)
                 if experiment_origins[key]["trajectory"] != number
             ]
             visible_claim_record_ids = set()
-            for direction in visible_directions.values():
+            for idea in visible_ideas.values():
                 visible_claim_record_ids.update(
-                    _visible_claim_record_ids(direction)
+                    _visible_claim_record_ids(idea)
                 )
             for experiment in visible_experiments:
                 visible_claim_record_ids.update(
@@ -818,7 +818,7 @@ class EpisodeSearchDriver:
                 "revision": revision,
                 "through_epoch": epoch,
                 "research_catalog_through_sequence": research_catalog_through_sequence,
-                "directions": visible_directions,
+                "ideas": visible_ideas,
                 "experiments": visible_experiments,
                 "gateway_record_ids": sorted(visible_record_ids),
                 "gateway_record_reasons": {
@@ -845,7 +845,7 @@ class EpisodeSearchDriver:
             "schema_version": 1,
             "through_epoch": epoch,
             "revision": revision,
-            "directions": direction_origins,
+            "ideas": idea_origins,
             "experiments": experiment_origins,
             "records": record_origins,
             "research_queue": research_queue,
@@ -857,7 +857,7 @@ class EpisodeSearchDriver:
         private_write(manifest_path, manifest)
         receipt = {
             "revision": revision,
-            "direction_ids": sorted(directions),
+            "idea_ids": sorted(ideas),
             "experiment_ids": sorted(experiments),
             "gateway_record_ids": sorted(record_origins),
             "accepted_submission_kernel_ids": accepted_submissions_by_lineage,

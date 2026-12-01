@@ -3,7 +3,7 @@
 Every trajectory owns one durable Agent Git repository and one resumable provider
 Session. An Episode is only an audit segment created when that Agent voluntarily
 stops. The coordinator admits segments and publishes immutable peer Git,
-Direction, Experiment and Gateway Record evidence. It derives and broadcasts
+Idea, Experiment and Gateway Record evidence. It derives and broadcasts
 lineage/global winners from accepted ``submit-kernel`` commits with passing full
 Evaluate evidence, but a winner never rewrites an Agent checkout or rolls a
 trajectory back.

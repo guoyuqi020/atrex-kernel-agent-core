@@ -97,7 +97,7 @@ def _latest_modules(scope) -> list[str] | None:
         return None
     modules = value.get("tool_modules")
     if isinstance(modules, list):
-        return [item for item in modules if item in {"directions", "experiments"}]
+        return [item for item in modules if item in {"ideas", "experiments"}]
     if value.get("research_records") is False:
         return []
     return None
@@ -111,8 +111,8 @@ def _claim_review_summary(scope) -> dict:
 
     library = supervisor_campaign_base_root(scope.workspace) / "measurements" / "reviews"
     paths = [
-        *library.glob("direction_*/v*/result.json"),
-        *library.glob("direction_*/attempts/*/result.json"),
+        *library.glob("idea_*/v*/result.json"),
+        *library.glob("idea_*/attempts/*/result.json"),
         *library.glob("experiment_*/v*/result.json"),
         *library.glob("experiment_*/attempts/*/result.json"),
     ]
@@ -162,11 +162,11 @@ def _claim_review_summary(scope) -> dict:
     }
 
 
-def _direction_row(item: dict, *, local_rank: int | None, shared_rank: int | None) -> dict:
+def _idea_row(item: dict, *, local_rank: int | None, shared_rank: int | None) -> dict:
     return {
         key: value
         for key, value in {
-            "direction_id": item.get("direction_id"),
+            "idea_id": item.get("idea_id"),
             "name": item.get("name"),
             "status": item.get("status"),
             "access": item.get("access"),
@@ -191,19 +191,19 @@ def snapshot(workspace: Path) -> dict:
         shared_rank = {
             value: index for index, value in enumerate(state["shared_queue"], 1)
         }
-        directions = [
-            _direction_row(
+        ideas = [
+            _idea_row(
                 item,
-                local_rank=local_rank.get(direction_id),
-                shared_rank=shared_rank.get(direction_id),
+                local_rank=local_rank.get(idea_id),
+                shared_rank=shared_rank.get(idea_id),
             )
-            for direction_id, item in state["directions"].items()
+            for idea_id, item in state["ideas"].items()
         ]
-        directions.sort(
+        ideas.sort(
             key=lambda item: (
                 item.get("local_rank", 1 << 30),
                 item.get("shared_rank", 1 << 30),
-                str(item.get("direction_id")),
+                str(item.get("idea_id")),
             )
         )
         experiments = []
@@ -213,7 +213,7 @@ def snapshot(workspace: Path) -> dict:
                     key: value
                     for key, value in {
                         "experiment_id": item.get("experiment_id"),
-                        "direction_id": item.get("direction_id"),
+                        "idea_id": item.get("idea_id"),
                         "name": item.get("name"),
                         "access": item.get("access"),
                         "recorded_by": item.get("recorded_by"),
@@ -244,17 +244,17 @@ def snapshot(workspace: Path) -> dict:
                 "revision": state["sequence"],
                 "enabled_modules": enabled_modules,
                 "module_configuration_available": enabled_modules is not None,
-                "direction_counts": dict(
-                    sorted(Counter(str(row.get("status") or "unknown") for row in directions).items())
+                "idea_counts": dict(
+                    sorted(Counter(str(row.get("status") or "unknown") for row in ideas).items())
                 ),
                 "experiment_count": len(experiments),
-                "directions": directions,
+                "ideas": ideas,
                 "experiments": experiments,
                 "lineages": state["lineages"],
-                "focus_direction_id": current_lineage_state.get("focus_direction_id"),
-                "active_direction_ids": current_lineage_state.get("active_direction_ids", []),
-                "local_direction_queue": list(state["queue"]),
-                "shared_direction_queue": list(state["shared_queue"]),
+                "focus_idea_id": current_lineage_state.get("focus_idea_id"),
+                "active_idea_ids": current_lineage_state.get("active_idea_ids", []),
+                "local_idea_queue": list(state["queue"]),
+                "shared_idea_queue": list(state["shared_queue"]),
                 "last_shared_queue_sync": state.get(
                     "_observability_last_shared_queue_sync"
                 ),
@@ -278,7 +278,7 @@ def snapshot(workspace: Path) -> dict:
 def render(value: dict) -> str:
     rows = []
     for scope in value["scopes"]:
-        counts = scope["direction_counts"]
+        counts = scope["idea_counts"]
         modules = scope["enabled_modules"]
         rows.append(
             [
@@ -286,8 +286,8 @@ def render(value: dict) -> str:
                 "unavailable" if modules is None else ",".join(modules) or "off",
                 scope["revision"],
                 sum(counts.values()),
-                counts.get("in_progress", 0),
-                counts.get("deferred", 0) + counts.get("blocked", 0),
+                counts.get("open", 0),
+                counts.get("paused", 0),
                 scope["experiment_count"],
                 scope["claim_reviews"]["count"],
                 scope["progress_projection"]["exists"],
@@ -299,7 +299,7 @@ def render(value: dict) -> str:
             "",
             table(
                 [
-                    "Scope", "Modules", "Revision", "Directions", "Active",
+                    "Scope", "Modules", "Revision", "Ideas", "Active",
                     "Paused", "Experiments", "Reviews", "PROGRESS",
                 ],
                 rows,

@@ -8,7 +8,7 @@ history. These observations do not change Agent Git or decide submission accepta
 
 Main Agent invocations live below the lineage's `segments/episodes/eNNNN/sessions/`.
 Each invocation keeps `conversation.jsonl`, `token-usage.json`, and captured provider streams.
-Review families use `measurements/reviews/<submission-id|direction-id|experiment-id>/` with:
+Review families use `measurements/reviews/<submission-id|idea-id|experiment-id>/` with:
 
 - `home/`: native provider state used to resume the reviewer.
 - `workspace/`: current evidence and output directory.
