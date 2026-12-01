@@ -25,6 +25,7 @@ class WorkflowSettings:
     # Operator-supplied engineering references. Bubblewrap mounts them read-only;
     # native execution links them without a filesystem protection boundary.
     agent_reference_paths: tuple[tuple[str, str], ...] = ()
+    research_history_paths: tuple[str, ...] = ()
     notes: str = "none"
     arch: str = ""
     max_iters: int = 20
@@ -53,6 +54,14 @@ class WorkflowSettings:
                 raise ValueError(
                     "ultra mode requires specify_dsl=true and one explicit framework"
                 )
+        if isinstance(self.research_history_paths, str):
+            raise TypeError("research_history_paths must be a list of package directories")
+        history = tuple(self.research_history_paths)
+        if any(not isinstance(p, str) or not Path(p).is_absolute() for p in history):
+            raise ValueError("research_history_paths require absolute package paths")
+        if len(set(history)) != len(history):
+            raise ValueError("Duplicate research history package paths")
+        object.__setattr__(self, "research_history_paths", history)
         references = tuple(tuple(item) for item in self.agent_reference_paths)
         names = []
         for item in references:

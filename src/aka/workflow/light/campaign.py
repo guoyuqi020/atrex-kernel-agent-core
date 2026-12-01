@@ -131,6 +131,8 @@ class ManagedCampaign(Campaign):
                 launch_composition=launch_composition(payload),
                 source=source_binding,
             )
+        from .research.history import prepare_history
+        prepare_history(campaign_root, request.settings.research_history_paths)
         workflow.candidate.bind_source_contract(campaign_root, **source_binding)
         # The user-selected workspace is the Campaign container.  Candidate
         # Git exists only in lineage Agent workspaces.
@@ -250,7 +252,7 @@ class ManagedCampaign(Campaign):
         if private is not None and private.is_relative_to(workspace):
             hidden.append(private)
         protected = [workspace / name for name in
-            ("PROGRESS.md", "records", "research-library", "input", "reference", "frontier.json", "atrex-bench")
+            ("PROGRESS.md", "records", "research-library", "research-history", "input", "reference", "frontier.json", "atrex-bench")
             if (workspace / name).exists()]
         protected.extend(resources.read_only_paths)
         protected.extend(knowledge.read_only_paths)

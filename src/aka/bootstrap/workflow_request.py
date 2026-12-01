@@ -38,6 +38,10 @@ def register_request_options(parser):
                 options["type"] = annotation
             else:
                 options["action"] = "append"
+                if field.name == "research_history_paths":
+                    options["type"] = lambda value: str(Path(value).expanduser().resolve())
+                    options["metavar"] = "PACKAGE_DIRECTORY"
+                    options["help"] = "frozen Idea/Experiment package; repeat to import multiple packages"
                 if field.name == "agent_reference_paths":
                     options["type"] = _reference_path
                     options["metavar"] = "[NAME=]DIRECTORY"

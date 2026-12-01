@@ -130,6 +130,7 @@ class Campaign:
     bwrap_executable: str = "bwrap"
     agent_read_only_paths: tuple[str, ...] = ()
     agent_reference_paths: tuple[tuple[str, str], ...] = ()
+    research_history_paths: tuple[str, ...] = ()
     optimization_mode: str = "fast"
     provided_bootstrap: dict | None = None
     verify_repeats: int = DEFAULT_VERIFY_REPEATS

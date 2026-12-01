@@ -29,6 +29,7 @@ GPU Wiki provides optimization knowledge. The [Light skill](skills/atrex-aka-lig
 provides installation and launch guidance. [Observation tools](observability/README.md)
 report retained execution, performance and session evidence. Both are checkout resources;
 keep a checkout matching the installed module distributions.
+Historical Ideas and Experiments can be reused through [research history packages](docs/research-history.md).
 
 ![AKA architecture showing the Agent-owned Session and Git workspace, Supervisor tool requests, optional ABBA, the shared Measurement Store, and exact-commit review.](assets/aka-architecture.svg)
 

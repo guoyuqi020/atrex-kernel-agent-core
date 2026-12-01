@@ -43,6 +43,8 @@ def install_runtime_resources(campaign, workspace: Path) -> None:
     owner.install_files(workspace, campaign.problem_provider.runtime_files(campaign.problem), immutable=True)
     campaign._module_resources.install(workspace)
     install_reference_knowledge(workspace, campaign.agent_reference_paths)
+    from .research.history import install_history
+    install_history(campaign.campaign_root, workspace)
 
 
 def install_reference_knowledge(workspace: Path, references) -> None:
