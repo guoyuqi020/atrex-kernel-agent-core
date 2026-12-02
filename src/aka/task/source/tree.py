@@ -26,7 +26,7 @@ CACHES = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 PROTECTED = {"atrex_bench", "torch", "cutlass", "cuda", "triton", "site", "sitecustomize",
              "usercustomize", "importlib", "packaging", "json", "subprocess", "os", "sys"}
 # Controller/public inputs and runtime state are not Candidate source files.
-WORKSPACE_ONLY = {"tools", "skills", "scratch", "memory", "input", "profiles", "eval", "plans",
+WORKSPACE_ONLY = {"research-history", "tools", "skills", "scratch", "memory", "input", "profiles", "eval", "plans",
     "reference", "reference-projects", "gpu-wiki", "atrex-bench", "verification_artifacts",
     "README.md", "CLAUDE.md", "WORKSPACE.md", "agent_problem.json", "reference.py", "input.py",
     "shapes.json", "metadata.json", "roofline.json", "valid.py", "definition.json", "workload.jsonl",

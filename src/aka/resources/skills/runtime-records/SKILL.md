@@ -15,7 +15,11 @@ results. Read the relevant documents and evidence before choosing a different at
 Indexes are navigation, not summaries. Gateway Records are measurement authority; research
 interpretations can be corrected. Review labels do not rank optimization opportunities.
 
-If `research-history/index.md` exists, it indexes immutable packages from earlier Campaigns.
+If `research-history/index.md` exists, search it before proposing an Idea or planning an Experiment.
+Use bottleneck, mechanism and implementation aliases to locate relevant prior attempts. Check what
+was measured, what remains untested and whether the task/hardware match; do not treat one failed
+implementation as disproving the whole idea. This is a reading aid, not an additional lifecycle gate.
+The index points to immutable packages from earlier Campaigns.
 Each package preserves versioned documents, attachments and available referenced Gateway Records
 under its own `records/`. Read its `manifest.json` for origin and missing evidence. Historical IDs
 are scoped to the package: cite the document path, create a local Idea/Experiment when appropriate,

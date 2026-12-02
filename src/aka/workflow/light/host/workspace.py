@@ -15,7 +15,7 @@ SKIP = {".git", ".claude", ".codex", ".qoder", ".qodersec", ".pi", ".agents",
         ".aka-agent-observations",
         ".atrex_versions", ".atrex_plugins", ".gpu_wiki_profile", ".atrex_environment",
         "atrex-bench", "tools", "skills", "reference", "reference-projects", "references",
-        "gpu-wiki", "records", "research-library", ".atrex_request", ".aka_plugins", "__pycache__", ".venv", "node_modules", "plans"}
+        "gpu-wiki", "records", "research-library", "research-history", ".atrex_request", ".aka_plugins", "__pycache__", ".venv", "node_modules", "plans"}
 
 
 def relative_path(value: str) -> Path:

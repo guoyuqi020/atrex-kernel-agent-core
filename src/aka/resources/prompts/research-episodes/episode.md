@@ -43,8 +43,8 @@ from available evidence.
 {{MEASUREMENT_GUIDANCE}}
 Read `.agents/skills/gpu-measurement/references/common.md` before the first GPU call.
 
-If `research-history/index.md` exists, consult its imported Ideas and Experiments when choosing
-an approach. They are observations from earlier runs: check task and hardware applicability,
+If `research-history/index.md` exists, search its relevant Ideas and Experiments before proposing
+a new Idea or planning an implementation, probe or test. They are observations from earlier runs: check task and hardware applicability,
 read the linked evidence, and validate reused techniques here. Historical IDs and performance
 are not current-run records; cite their paths when recording a new local attempt.
 
