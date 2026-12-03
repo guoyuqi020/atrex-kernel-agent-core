@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aka.workflow.light.host.workspace import (
-    MAX_FILE_BYTES, MAX_TOTAL_BYTES, InputSizeLimitError, publish, read_input, relative_path, snapshot,
+    MAX_FILE_BYTES, MAX_TOTAL_BYTES, InputSizeLimitError, publish, read_input, relative_path,
+    snapshot, snapshot_worktree_overlay,
 )
 from aka.workflow.light.host.journal import SupervisorJournalService
 from aka.workflow.light.host.errors import AgentRequestError, RuntimeStateError, error_response
@@ -911,6 +912,77 @@ class SupervisorRuntime:
 
 
 
+    def _resolve_worktree(self, capability: Capability, raw_worktree: object) -> Path | None:
+        """Validate a controlled subagent git worktree under scratch/worktrees/<slot>."""
+        if raw_worktree is None:
+            return None
+        if not isinstance(raw_worktree, str) or not raw_worktree.strip():
+            raise AgentRequestError(
+                "worktree must be a non-empty relative path under scratch/worktrees/<slot>",
+                code="invalid_worktree",
+                next_action="Create a git worktree under scratch/worktrees/<slot> and pass --worktree scratch/worktrees/<slot>.",
+            )
+        rel = Path(raw_worktree.strip())
+        if (
+            rel.is_absolute()
+            or len(rel.parts) != 3
+            or rel.parts[0] != "scratch"
+            or rel.parts[1] != "worktrees"
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", rel.parts[2]) is None
+        ):
+            raise AgentRequestError(
+                f"worktree {raw_worktree!r} must be a 3-segment path scratch/worktrees/<slot>",
+                code="invalid_worktree",
+                next_action="Use a safe slot name under scratch/worktrees/<slot> (letters, digits, '.', '_', '-').",
+            )
+        wt_parent = capability.workspace / "scratch" / "worktrees"
+        candidate = wt_parent / rel.parts[2]
+        if not candidate.exists() or candidate.is_symlink() or not candidate.is_dir():
+            raise AgentRequestError(
+                f"worktree directory does not exist: {raw_worktree}",
+                code="invalid_worktree",
+                next_action="Create it first with: git worktree add -b wt/<slot> scratch/worktrees/<slot> HEAD",
+            )
+        resolved = candidate.resolve(strict=True)
+        if resolved.parent != wt_parent.resolve(strict=True):
+            raise AgentRequestError(
+                "worktree escapes scratch/worktrees/",
+                code="invalid_worktree",
+                next_action="Use a real directory directly under scratch/worktrees/<slot>.",
+            )
+        git_ptr = resolved / ".git"
+        if not git_ptr.is_file() or git_ptr.is_symlink():
+            raise AgentRequestError(
+                f"worktree {raw_worktree} is not a git worktree (missing .git link file)",
+                code="invalid_worktree",
+                next_action="Initialize it with `git worktree add -b wt/<slot> scratch/worktrees/<slot> HEAD`.",
+            )
+        main_git = (capability.workspace / ".git").resolve()
+        probe = subprocess.run(
+            ["git", "-C", str(resolved), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode != 0 or not probe.stdout.strip():
+            raise AgentRequestError(
+                f"git could not verify worktree {raw_worktree}",
+                code="invalid_worktree",
+                next_action="Recreate the worktree with `git worktree add`.",
+            )
+        common_dir = Path(probe.stdout.strip())
+        if not common_dir.is_absolute():
+            common_dir = (resolved / common_dir).resolve()
+        else:
+            common_dir = common_dir.resolve()
+        if common_dir != main_git:
+            raise AgentRequestError(
+                f"worktree {raw_worktree} does not belong to this workspace's Git repository",
+                code="invalid_worktree",
+                next_action="Create the worktree from the main workspace Git repository.",
+            )
+        return resolved
+
     def execute(self, capability: Capability, route: str, request: dict) -> dict:
         if route == "/v1/plugins/execute":
             return self.execute_plugin(capability, request)
@@ -918,7 +990,7 @@ class SupervisorRuntime:
             return self.execute_journal(capability, request)
         with _validating_request():
             allowed = {"argv"} if route.endswith("execute") else {"argv", "tool"}
-            optional = {"predictions"} if route == "/v1/gateway/execute" else set()
+            optional = {"predictions", "worktree"} if route == "/v1/gateway/execute" else set()
             if not allowed <= set(request) or set(request) - allowed - optional:
                 raise ValueError(f"Request fields must be {sorted(allowed)}; optional: {sorted(optional)}")
             from aka.workflow.light.predictions import validate_predictions
@@ -992,6 +1064,7 @@ class SupervisorRuntime:
         from dataclasses import replace
         from aka.evaluation.tool_requests import request_from_argv
         from aka.workflow.light.measurement_policy import measurement_defaults
+        worktree = self._resolve_worktree(capability, request.get("worktree"))
         with tempfile.TemporaryDirectory(dir=self.root, prefix="request-") as temporary:
             staged = Path(temporary)
             with _validating_request():
@@ -1000,9 +1073,18 @@ class SupervisorRuntime:
                 binding = source_binding(capability.workspace)
                 if binding is not None:
                     self.workspace_provider.bind_source_contract(staged, file_system=binding[0], contract=binding[1])
-                snapshot(capability.workspace, staged,
-                         custom_tools=bool(capability.journal and capability.journal.view),
-                         filesystem_access=capability.filesystem_access)
+                if worktree is not None:
+                    snapshot_worktree_overlay(
+                        capability.workspace,
+                        worktree,
+                        staged,
+                        custom_tools=bool(capability.journal and capability.journal.view),
+                        filesystem_access=capability.filesystem_access,
+                    )
+                else:
+                    snapshot(capability.workspace, staged,
+                             custom_tools=bool(capability.journal and capability.journal.view),
+                             filesystem_access=capability.filesystem_access)
                 # Input authority belongs to the retained Task, never a mutable
                 # Agent copy. Evaluation prepares its selected references.
                 from aka.evaluation.command_inputs import host_evaluation_environment
@@ -1075,11 +1157,13 @@ class SupervisorRuntime:
             baseline_path = None
             source = pack_source(command.workspace)
             if capability.journal and converted.kind in {"run", "same_allocation_abba", "profile", "check", "disassemble", "dev", "command"}:
+                git_target = worktree if worktree is not None else capability.journal.service.git_workspace
+                git_policy = binding[1] if (worktree is not None and binding is not None) else None
                 try:
-                    commit = AgentGit(capability.journal.service.git_workspace).kernel_commit(source)
+                    commit = AgentGit(git_target).kernel_commit(source, policy=git_policy)
                 except DirtyKernelWorktree as error:
                     raise AgentRequestError(str(error), code="uncommitted_kernel", paths=list(error.paths),
-                        next_action="Commit the complete candidate source, then retry.") from error
+                        next_action="Commit the complete candidate source in your worktree, then retry.") from error
                 kernels["candidate"] = self.measurements.kernel(source, commit)
                 artifact = Artifact(source)
                 snapshots["candidate"] = artifact.digest
@@ -1109,7 +1193,7 @@ class SupervisorRuntime:
             record_id = agent_result.get("gateway_record_id")
             if capability.journal and record_id:
                 service = capability.journal.service
-                service.observe_measurement(agent_result)
+                service.observe_measurement(agent_result, update_working_head=(worktree is None))
                 if not response.get("reused"):
                     service.record_passing_full_evaluate_checkpoint(self.measurements.read(record_id))
                 service.publish_research_files(synchronize=False, idea_ids=frozenset(),

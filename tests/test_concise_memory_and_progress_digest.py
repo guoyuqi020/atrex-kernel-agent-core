@@ -602,3 +602,107 @@ def test_small_fe_tweak_does_not_reset_stagnation_while_5pct_jump_does(tmp_path)
     })
     assert res["status"] == "recorded"
 
+
+def test_sandbox_cli_detects_explicit_and_cwd_worktree(tmp_path, monkeypatch):
+    main_ws = tmp_path / "agent-workspace"
+    wt_a = main_ws / "scratch" / "worktrees" / "idea_a"
+    wt_sub = wt_a / "impl"
+    wt_sub.mkdir(parents=True)
+
+    assert sandbox_cli._detect_worktree(main_ws, "./scratch/worktrees/idea_a/") == "scratch/worktrees/idea_a"
+    monkeypatch.chdir(main_ws)
+    assert sandbox_cli._detect_worktree(main_ws, None) is None
+    monkeypatch.chdir(wt_sub)
+    assert sandbox_cli._detect_worktree(main_ws, None) == "scratch/worktrees/idea_a"
+
+
+def test_worktree_snapshot_overlay_and_concurrent_git_commits(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from aka.task.candidate_workspace.agent_git import AgentGit, DirtyKernelWorktree
+    from aka.workflow.light.host.workspace import snapshot, snapshot_worktree_overlay
+    from aka.workflow.light.orchestration.supervisor_runtime import SupervisorRuntime
+
+    main_ws = tmp_path / "agent-workspace"
+    main_ws.mkdir()
+    (main_ws / "kernel.py").write_text("def kernel(): return 'V0'\n", encoding="utf-8")
+    (main_ws / "reference.py").write_text("def ref(): return 'REF'\n", encoding="utf-8")
+    (main_ws / "shapes.json").write_text('{"0": [16, 16]}\n', encoding="utf-8")
+    git_main = AgentGit(main_ws)
+    git_main.prepare()
+    v0_commit = git_main.head()
+    assert v0_commit is not None
+
+    # Create two concurrent isolated worktrees under scratch/worktrees/
+    wt_a = main_ws / "scratch" / "worktrees" / "idea_a"
+    wt_b = main_ws / "scratch" / "worktrees" / "idea_b"
+    (main_ws / "scratch" / "worktrees").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(main_ws), "worktree", "add", "-b", "wt/idea_a", str(wt_a), "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(main_ws), "worktree", "add", "-b", "wt/idea_b", str(wt_b), "HEAD"], check=True)
+
+    # Validate SupervisorRuntime._resolve_worktree security checks
+    cap = SimpleNamespace(workspace=main_ws)
+    rt = object.__new__(SupervisorRuntime)
+    assert rt._resolve_worktree(cap, "scratch/worktrees/idea_a") == wt_a.resolve()
+    assert rt._resolve_worktree(cap, "scratch/worktrees/idea_b") == wt_b.resolve()
+    assert rt._resolve_worktree(cap, None) is None
+
+    for bad in ("../escape", "scratch/other/idea_a", "scratch/worktrees/..bad", "scratch/worktrees/missing"):
+        with pytest.raises(AgentRequestError) as exc_bad:
+            rt._resolve_worktree(cap, bad)
+        assert exc_bad.value.response["error"]["code"] == "invalid_worktree"
+
+    # Foreign git repo placed under scratch/worktrees/foreign must be rejected
+    foreign = main_ws / "scratch" / "worktrees" / "foreign"
+    foreign.mkdir()
+    subprocess.run(["git", "-C", str(foreign), "init", "-q"], check=True)
+    with pytest.raises(AgentRequestError) as exc_foreign:
+        rt._resolve_worktree(cap, "scratch/worktrees/foreign")
+    assert exc_foreign.value.response["error"]["code"] == "invalid_worktree"
+
+    # Concurrent edits + commits + snapshots in wt_a and wt_b
+    def run_slot(wt: Path, tag: str) -> tuple[str, str]:
+        (wt / "kernel.py").write_text(f"def kernel(): return '{tag}'\n", encoding="utf-8")
+        (wt / "scratch").mkdir(exist_ok=True)
+        (wt / "scratch" / f"probe_{tag}.py").write_text(f"print('{tag}')\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wt), "add", "kernel.py"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-qm", f"impl {tag}"], check=True)
+        staged = tmp_path / f"staged_{tag}"
+        staged.mkdir()
+        snapshot_worktree_overlay(main_ws, wt, staged)
+        assert (staged / "reference.py").read_text(encoding="utf-8") == "def ref(): return 'REF'\n"
+        assert (staged / "shapes.json").is_file()
+        assert (staged / "kernel.py").read_text(encoding="utf-8") == f"def kernel(): return '{tag}'\n"
+        assert (staged / "scratch" / f"probe_{tag}.py").is_file()
+        commit = AgentGit(wt).kernel_commit()
+        return commit, (staged / "kernel.py").read_text(encoding="utf-8")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa = pool.submit(run_slot, wt_a, "A")
+        fb = pool.submit(run_slot, wt_b, "B")
+        commit_a, src_a = fa.result()
+        commit_b, src_b = fb.result()
+
+    assert commit_a != commit_b
+    assert commit_a != v0_commit and commit_b != v0_commit
+    assert "'A'" in src_a and "'B'" in src_b
+    # Both commits are immediately reachable from main workspace's Git repo (ready for submit-kernel)
+    assert git_main.commit_reachable(commit_a)
+    assert git_main.commit_reachable(commit_b)
+    # Main workspace remains completely clean and its snapshot excludes scratch/worktrees/
+    assert git_main.kernel_commit() == v0_commit
+    staged_main = tmp_path / "staged_main"
+    staged_main.mkdir()
+    snapshot(main_ws, staged_main)
+    assert not (staged_main / "scratch" / "worktrees").exists()
+    assert (staged_main / "kernel.py").read_text(encoding="utf-8") == "def kernel(): return 'V0'\n"
+
+    # Dirty file in wt_a only blocks wt_a, never wt_b
+    (wt_a / "kernel.py").write_text("def kernel(): return 'DIRTY'\n", encoding="utf-8")
+    with pytest.raises(DirtyKernelWorktree):
+        AgentGit(wt_a).kernel_commit()
+    assert AgentGit(wt_b).kernel_commit() == commit_b
+    # Retained worktrees stay intact on disk
+    assert wt_a.is_dir() and wt_b.is_dir()
+
+

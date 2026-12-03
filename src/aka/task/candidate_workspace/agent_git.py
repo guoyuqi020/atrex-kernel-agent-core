@@ -410,7 +410,7 @@ class AgentGit:
         value = result.stdout.strip()
         return value if result.returncode == 0 and value else None
 
-    def kernel_commit(self, expected_source: bytes | None = None) -> str:
+    def kernel_commit(self, expected_source: bytes | None = None, *, policy: Any = None) -> str:
         """Return HEAD only when it exactly identifies the visible Kernel source.
 
         Runtime-managed/public files are ignored by the repository.  Any
@@ -435,8 +435,12 @@ class AgentGit:
         from aka.task.source.formats import from_git, snapshot
 
         try:
-            committed = from_git(self.workspace, head)
-            visible = snapshot(self.workspace)
+            if policy is not None:
+                committed = from_git(self.workspace, head, policy=policy)
+                visible = snapshot(self.workspace, policy=policy)
+            else:
+                committed = from_git(self.workspace, head)
+                visible = snapshot(self.workspace)
         except (OSError, UnicodeError, ValueError) as error:
             raise DirtyKernelWorktree(
                 [], "HEAD or the visible worktree is not a complete Kernel source tree"

@@ -17,25 +17,32 @@ trapped in local parameter tuning:
    - Each Idea should target a concrete structural optimization lever or bottleneck (especially
      untested target-hardware Wiki primitives listed in `PROGRESS.md`).
 
-2. **Delegate execution and Experiment logging to the `idea-executor` subagent**:
-   - For each active Idea, invoke the installed `idea-executor` subagent via the `Agent` tool
-     (`subagent_type: "idea-executor"`). Run **one kernel-editing `idea-executor` at a time** so
-     workspace edits and Agent Git history never collide.
-   - Give `idea-executor` a crisp, bounded brief containing:
-     - the assigned `idea_id`,
+2. **Delegate concurrent execution and Experiment logging to `idea-executor` subagents**:
+   - Dispatch `idea-executor` subagents via the `Agent` tool (`subagent_type: "idea-executor"`).
+   - **Concurrent execution is fully supported**: you may launch multiple `idea-executor` subagents
+     in parallel in the same turn to explore distinct Ideas simultaneously! Assign each subagent a
+     distinct worktree path under `scratch/worktrees/<slot>` (e.g. `scratch/worktrees/idea_a`,
+     `scratch/worktrees/idea_b`) so each edits its own isolated Git worktree and runs GPU
+     measurements concurrently via `--worktree scratch/worktrees/<slot>` without file or Git races.
+   - Give each `idea-executor` a crisp brief containing:
+     - the assigned `idea_id` and unique `worktree` path (`scratch/worktrees/<slot>`),
      - the concrete architectural hypothesis & bottleneck to test,
      - untested target-hardware Wiki primitives/docs from `PROGRESS.md` to check or apply,
      - the current best Full-Evaluate latency and stop criteria (return once it delivers a `>= 5%`
        Full-Evaluate improvement, decisively falsifies the hypothesis, or hits `[PIVOT CHECK]`).
-   - `idea-executor` owns editing `kernel.py`, querying Wiki for implementation details, running
-     batched `command` probes + Full `evaluate`, and populating concise inline Experiments linked
-     under `--idea-id <idea_id>`.
+   - `idea-executor` owns editing code inside its own `scratch/worktrees/<slot>`, querying Wiki,
+     running batched `command` probes + Full `evaluate`, and populating concise inline Experiments
+     linked under `--idea-id <idea_id>`.
 
-3. **Review handoff, submit verified winners, and pivot strategically**:
-   - When `idea-executor` returns its structured handoff (`best_kernel_commit_id`,
-     `best_gateway_record_id`, `experiment_ids`, latency delta, remaining bottleneck):
-     - If it achieved a verified passing Full-Evaluate frontier improvement, run
-       `--kind submit-kernel` on `best_kernel_commit_id`.
-     - Update the Idea (`--kind record-idea --id <idea_id> --status closed|paused|open --result ...`)
-       only when strategic understanding changes; if the current line plateaued or hit
-       `[PIVOT CHECK]`, open a structurally different Idea and dispatch the next `idea-executor`.
+3. **Review handoffs, resume subagents when needed, submit winners, and keep worktrees**:
+   - Keep `scratch/worktrees/<slot>` preserved on disk (do NOT delete subagent worktrees).
+   - If a subagent's handoff shows a fixable bug, an incomplete test, or a promising direction worth
+     pushing further, **resume that exact subagent** via `Agent(resume=...)` with targeted feedback
+     so it continues directly in its preserved worktree and prior context.
+   - When any subagent delivers a verified passing Full-Evaluate frontier improvement, its
+     `best_kernel_commit_id` is already reachable in the shared Git repository: run
+     `--kind submit-kernel` on `best_kernel_commit_id` (and optionally fast-forward or merge the
+     winning commit into the main branch as the new base for subsequent Ideas).
+   - Update Ideas (`--kind record-idea --id <idea_id> --status closed|paused|open --result ...`)
+     only when strategic understanding changes; open new structurally distinct Ideas when an
+     approach plateaus or hits `[PIVOT CHECK]`.

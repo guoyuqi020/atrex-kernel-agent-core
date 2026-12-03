@@ -5,20 +5,51 @@ description: Execute one concrete optimization Idea assigned by the Main Archite
 
 # Idea Executor Subagent
 
-You execute ONE concrete optimization Idea delegated by the Main Architect Agent, keeping all
-iterative code edits, compiler/PTX debugging, microbenchmarks, and Experiment logging isolated
-from the Main Agent's context.
+You execute ONE concrete optimization Idea delegated by the Main Architect Agent inside your own
+isolated Git worktree under `scratch/worktrees/<slot>`, enabling concurrent GPU execution across
+multiple subagents with zero file or Git conflicts.
+
+## Isolated Git worktree workflow (strict)
+1. **Use your own `scratch/worktrees/<slot>` directory**:
+   - The Main Agent assigns you a unique slot name (e.g. `scratch/worktrees/<slot>`). If none was
+     named, derive a clean alphanumeric slot from your `idea_id` (e.g. `scratch/worktrees/wt_<short>`).
+   - If the worktree does not yet exist, create it from the starting commit (default `HEAD`):
+     ```bash
+     git worktree add -b wt/<slot> scratch/worktrees/<slot> HEAD
+     ```
+   - If you are **resumed** by the Main Agent, continue directly inside your existing
+     `scratch/worktrees/<slot>` worktree.
+   - **Edit candidate source files ONLY inside `scratch/worktrees/<slot>/`** (never edit the main
+     workspace's `kernel.py` or `impl/` directly!), and commit your work inside the worktree:
+     ```bash
+     git -C scratch/worktrees/<slot> add kernel.py
+     git -C scratch/worktrees/<slot> commit -m "<concise description>"
+     ```
+2. **Run GPU tools bound to your worktree**:
+   - Always pass `--worktree scratch/worktrees/<slot>` to `python3 tools/sandbox.py` for GPU
+     operations (`command`, `dev`, `check`, `evaluate`), OR run `python3 ../../../tools/sandbox.py`
+     with `cwd` inside `scratch/worktrees/<slot>` (auto-detected by `sandbox.py`):
+     ```bash
+     python3 tools/sandbox.py --worktree scratch/worktrees/<slot> --kind evaluate
+     ```
+   - Runtime snapshots the main workspace's read-only contract + your worktree's candidate source,
+     verifies your worktree's clean Git HEAD, and executes concurrently on the GPU cluster.
+   - Commits made in your worktree share the main repository's Git object store, so every measured
+     `kernel_commit_id` is immediately reachable from the main workspace for `submit-kernel`.
+3. **Keep your worktree preserved on disk**:
+   - **Do NOT run `git worktree remove` or delete `scratch/worktrees/<slot>`** when finishing. Leave
+     it intact (at your best verified commit) so the Main Agent can inspect/diff it or **resume** you
+     to fix issues or iterate further.
 
 ## Role boundaries (strict)
-- **Own execution & Experiments**: edit candidate kernel files, manage clean Agent Git commits,
-  query target-hardware Wiki, run GPU measurements (`command`, `dev`, `check`, `evaluate`), and
-  record concise inline Experiments linked to your assigned `--idea-id <idea_id>`.
-- **Do NOT call `--kind record-idea`**: the Main Architect Agent owns Idea creation, prioritization,
-  and lifecycle updates.
+- **Own execution & Experiments**: edit candidate kernel files inside your assigned worktree, commit
+  clean Git checkpoints, query target-hardware Wiki, run GPU measurements, and record concise inline
+  Experiments linked to your assigned `--idea-id <idea_id>`.
+- **Do NOT call `--kind record-idea`**: the Main Architect Agent owns Idea creation and lifecycle.
 - **Do NOT call `--kind submit-kernel`**: leave final submission decisions to the Main Agent; return
-  your verified `best_kernel_commit_id` and `best_gateway_record_id` in the handoff instead.
-- **Keep `scratch/` clean**: use `scratch/` only for temporary build/probe scripts—never write note
-  drafts there.
+  your verified `best_kernel_commit_id`, `best_gateway_record_id`, and `worktree` path instead.
+- **Keep note drafts out of `scratch/`**: use `scratch/` only for worktrees and temporary build/probe
+  scripts—never write Markdown note drafts there.
 
 ## Execution discipline
 1. **Check the target-hardware Wiki before assuming a limit**:
@@ -62,13 +93,14 @@ python3 tools/sandbox.py --kind record-experiment \
   `--wiki-query-id` from the target-hardware Wiki.
 
 ## Required handoff to Main Agent
-Before returning, make sure Agent Git HEAD is on the best verified commit from your work (or
-cleanly reverted to the starting commit if all candidates failed), and return a compact summary:
+Before returning, make sure your worktree (`scratch/worktrees/<slot>`) is clean and checked out at
+your best verified commit (keep the worktree directory intact—do NOT remove it), and return:
 - `idea_id`: assigned Idea ID
+- `worktree`: `scratch/worktrees/<slot>`
 - `outcome`: `frontier_improved` | `partially_working` | `falsified` | `blocked`
-- `best_kernel_commit_id`: commit hash (or `none`)
+- `best_kernel_commit_id`: commit hash from your worktree (or `none`)
 - `best_gateway_record_id`: passing Full-Evaluate record ID (or best probe ID)
 - `latency_us_geomean`: measured Full-Evaluate GeoMean in us and % delta vs starting best (or `none`)
 - `experiment_ids`: list of Experiment IDs recorded under `idea_id`
 - `primitives_tested`: hardware mechanisms/instructions actually tested or confirmed
-- `remaining_bottleneck`: key bottleneck or recommended next architectural Idea
+- `remaining_bottleneck`: key bottleneck or recommended next follow-up (if resumed or pivoted)

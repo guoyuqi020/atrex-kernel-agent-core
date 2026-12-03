@@ -269,6 +269,27 @@ def proxy_wiki(tool: str, argv: list[str]) -> int:
     return proxy_command("/v1/wiki/query", {"tool": tool, "argv": argv})
 
 
+def _detect_worktree(main_workspace: Path, explicit: str | None) -> str | None:
+    """Resolve an explicit --worktree path or auto-detect scratch/worktrees/<slot> from cwd."""
+    if explicit is not None:
+        cleaned = explicit.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        cleaned = cleaned.rstrip("/")
+        if not cleaned:
+            raise ValueError("--worktree requires a non-empty path under scratch/worktrees/<name>")
+        return cleaned
+    try:
+        cwd = Path.cwd().resolve()
+        wt_root = (main_workspace.resolve() / "scratch" / "worktrees")
+        rel = cwd.relative_to(wt_root)
+    except (OSError, ValueError):
+        return None
+    if rel.parts:
+        return f"scratch/worktrees/{rel.parts[0]}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     kinds = json.loads(os.environ.get("AKA_RUNTIME_TOOLS",
@@ -276,9 +297,8 @@ def main(argv: list[str] | None = None) -> int:
     if args in (["--help"], ["-h"]):
         print("Enabled Runtime tools: " + ", ".join(kinds))
         print("Use --kind OPERATION --help for enabled tool options. "
-              "Research accepts --document Markdown, Idea --directory, or --request-file JSON; submit-kernel uses --request-file.")
-        print("Evaluate/Command optionally accept --predictions JSON before --: "
-              "a JSON array of {scope, prediction}, frozen before new execution.")
+              "Research accepts inline --title/--change/--result, --document Markdown, Idea --directory, or --request-file JSON; submit-kernel uses --request-file.")
+        print("Evaluate/Command optionally accept --predictions JSON and --worktree scratch/worktrees/<name> before --.")
         return 0
     # Only recognize the full client-side dispatcher; the Supervisor validates
     # every argument using parsers with allow_abbrev=False.
@@ -299,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
             return proxy_wiki(WIKI_KINDS[kind], args[:index] + args[index + count:])
     predictions = None
     predictions_supplied = False
+    explicit_worktree = None
+    worktree_supplied = False
     clean = []
     index = 0
     while index < len(args):
@@ -318,12 +340,27 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raw_predictions = word.split("=", 1)[1]
             predictions = json.loads(raw_predictions)
+        elif word == "--worktree" or word.startswith("--worktree="):
+            if worktree_supplied:
+                raise ValueError("Specify --worktree only once")
+            worktree_supplied = True
+            if word == "--worktree":
+                index += 1
+                if index == len(args):
+                    raise ValueError("--worktree requires scratch/worktrees/<name>")
+                explicit_worktree = args[index]
+            else:
+                explicit_worktree = word.split("=", 1)[1]
         else:
             clean.append(word)
         index += 1
     payload = {"argv": clean}
     if predictions_supplied:
         payload["predictions"] = predictions
+    main_workspace = Path(os.path.abspath(__file__)).parent.parent
+    worktree = _detect_worktree(main_workspace, explicit_worktree)
+    if worktree is not None:
+        payload["worktree"] = worktree
     return proxy_command("/v1/gateway/execute", payload)
 
 

@@ -47,8 +47,15 @@ def snapshot(source: Path, destination: Path, *, custom_tools: bool = False, fil
     """Copy regular candidate files only; no links to arbitrary host paths."""
     count = total = 0
     skipped = SKIP - {"tools"} if custom_tools else SKIP
+    scratch_root = source / "scratch"
     for current, dirs, files in os.walk(source, followlinks=False):
-        dirs[:] = [name for name in dirs if name not in skipped and not (Path(current) / name).is_symlink()]
+        current_path = Path(current)
+        dirs[:] = [
+            name for name in dirs
+            if name not in skipped
+            and not (current_path / name).is_symlink()
+            and not (current_path == scratch_root and name == "worktrees")
+        ]
         for name in files:
             path = Path(current) / name
             relative = path.relative_to(source)
@@ -73,6 +80,35 @@ def snapshot(source: Path, destination: Path, *, custom_tools: bool = False, fil
             target.write_bytes(data)
             if relative.parts[0] == "tools" and path.stat(follow_symlinks=False).st_mode & 0o111:
                 target.chmod(0o700)
+
+
+def snapshot_worktree_overlay(
+    main_workspace: Path,
+    worktree: Path,
+    destination: Path,
+    *,
+    custom_tools: bool = False,
+    filesystem_access=None,
+) -> None:
+    """Build a staged snapshot from main read-only contracts + worktree candidate source."""
+    import shutil
+    from aka.task.source.formats import commit_paths
+
+    snapshot(main_workspace, destination, custom_tools=custom_tools, filesystem_access=filesystem_access)
+    try:
+        candidate_rel_paths = commit_paths(main_workspace, normalize=False)
+    except Exception:
+        candidate_rel_paths = ["kernel.py", "impl"]
+    for rel in candidate_rel_paths:
+        target = destination / rel
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            target.unlink()
+    impl_dir = destination / "impl"
+    if impl_dir.is_dir() and not impl_dir.is_symlink():
+        shutil.rmtree(impl_dir)
+    snapshot(worktree, destination, custom_tools=False, filesystem_access=filesystem_access)
 
 
 def publish(workspace: Path, relative: str, data: bytes, *, append: bool = False) -> None:

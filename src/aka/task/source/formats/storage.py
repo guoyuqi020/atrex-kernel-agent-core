@@ -60,9 +60,10 @@ def snapshot(workspace,*,policy=_DISCOVER):
     else:system=for_policy(policy)
     return pack(system.collect(workspace,policy),policy)
 
-def from_git(workspace,revision):
+def from_git(workspace,revision,*,policy=_DISCOVER):
     workspace = Path(workspace).resolve()
-    system,policy=resolve(workspace,revision=revision)
+    if policy is _DISCOVER:system,policy=resolve(workspace,revision=revision)
+    else:system=for_policy(policy)
     return pack(system.from_git(workspace,revision,policy),policy)
 
 def install(workspace,source,*,replace=True,bind=False):

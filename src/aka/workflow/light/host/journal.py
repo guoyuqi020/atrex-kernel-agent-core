@@ -3700,7 +3700,12 @@ class SupervisorJournalService:
         self.research.synchronize_shared_queue(list(history.shared_queue), origin=self.origin)
 
     @_serialize_research_publication
-    def observe_measurement(self, agent_result: Mapping[str, object]) -> None:
+    def observe_measurement(
+        self,
+        agent_result: Mapping[str, object],
+        *,
+        update_working_head: bool = True,
+    ) -> None:
         """Checkpoint a Kernel-bound operation in the current lineage.
 
         Gateway Records remain the measurement truth. This projection records
@@ -3736,7 +3741,9 @@ class SupervisorJournalService:
             or KERNEL_RECORD_ID_RE.fullmatch(kernel_commit_id) is None
         ):
             return
-        payload: dict[str, object] = {"working_kernel_id": kernel_commit_id}
+        payload: dict[str, object] = {}
+        if update_working_head:
+            payload["working_kernel_id"] = kernel_commit_id
         result = agent_result.get("result")
         result = result if isinstance(result, Mapping) else {}
         passing_evaluate = (
@@ -3746,7 +3753,8 @@ class SupervisorJournalService:
         )
         if passing_evaluate:
             payload["last_correct_kernel_id"] = kernel_commit_id
-        self.research.checkpoint_lineage(payload, origin=self.origin)
+        if payload:
+            self.research.checkpoint_lineage(payload, origin=self.origin)
 
     def _frontier_and_stagnation(
         self,
