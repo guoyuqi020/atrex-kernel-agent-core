@@ -24,8 +24,21 @@ trapped in local parameter tuning:
      distinct worktree path under `scratch/worktrees/<slot>` (e.g. `scratch/worktrees/idea_a`,
      `scratch/worktrees/idea_b`) so each edits its own isolated Git worktree and runs GPU
      measurements concurrently via `--worktree scratch/worktrees/<slot>` without file or Git races.
+   - **Non-greedy parent selection from `## Candidate archive` (global evolution, not just `HEAD`)**:
+     You do NOT have to branch only from the single fastest global GeoMean commit (`HEAD`).
+     Consult `## Candidate archive` in `PROGRESS.md` (which preserves `[top_geomean]`,
+     `[shape_specialist]` per-shape Pareto winners, and `[arch_diverse]` hardware-primitive
+     variants along with each commit's Git `children=` count and retained `wt:` path) and assign an
+     explicit `base_commit` to each `idea-executor`:
+     - **Exploit**: branch from `[top_geomean]` to deepen the current leader;
+     - **Explore**: branch from (or `resume`) an `[arch_diverse]` or low-`children` historical
+       commit using high-upside hardware primitives even if its current GeoMean is not #1 yet;
+     - **Crossover**: pass a `[shape_specialist]` commit/worktree alongside `[top_geomean]` so an
+       `idea-executor` merges complementary strengths (e.g. combining dataflow/primitives or adding
+       shape-regime dispatch).
    - Give each `idea-executor` a crisp brief containing:
-     - the assigned `idea_id` and unique `worktree` path (`scratch/worktrees/<slot>`),
+     - the assigned `idea_id`, unique `worktree` path (`scratch/worktrees/<slot>`), and explicit
+       `base_commit` (plus any secondary reference commit/worktree for crossover),
      - the concrete architectural hypothesis & bottleneck to test,
      - untested target-hardware Wiki primitives/docs from `PROGRESS.md` to check or apply,
      - the current best Full-Evaluate latency and stop criteria (return once it delivers a `>= 5%`

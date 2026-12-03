@@ -64,6 +64,7 @@ from aka.workflow.light.host.progress_digest import (
     MAX_UNIMPROVED_RECORDS,
     STAGNATION_PROBE_THRESHOLD,
     analyze_frontier_and_stagnation,
+    build_candidate_archive,
     collect_wiki_coverage,
     render_progress_digest,
     select_key_findings,
@@ -4047,8 +4048,19 @@ class SupervisorJournalService:
             self.campaign_root,
             self._wiki_results_root(),
         )
+        target_primitives = [
+            *(wiki_cov.get("observed_primitives") or ()),
+            *(wiki_cov.get("absent_primitives") or ()),
+        ]
+        candidate_archive = build_candidate_archive(
+            store,
+            visible_record_ids,
+            self.workspace,
+            target_primitives=target_primitives,
+        )
         board["progress_digest"] = {
             "jumps": frontier_info["jumps"],
+            "candidate_archive": candidate_archive,
             "key_findings": select_key_findings(visible_exps) if "experiments" in modules else [],
             "wiki_coverage": wiki_cov,
             "dev_since_fe_improve": frontier_info["dev_since_fe_improve"],

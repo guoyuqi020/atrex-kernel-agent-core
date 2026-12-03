@@ -10,6 +10,7 @@ import importlib.util
 import json
 import math
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -22,7 +23,7 @@ MAX_CONCISE_CONTENT_CHARS = 600
 MAX_UNIMPROVED_RECORDS = 3
 STAGNATION_PROBE_THRESHOLD = 12
 MIN_SUBSTANTIAL_IMPROVE_RATIO = 0.05
-MAX_DIGEST_BYTES = 1800
+MAX_DIGEST_BYTES = 2400
 
 _CATEGORY_PRIORITY = {"architecture": 0, "falsification": 1, "milestone": 2}
 
@@ -523,6 +524,244 @@ def collect_wiki_coverage(
     }
 
 
+def _full_eval_latencies_by_shape(record: Mapping[str, object]) -> dict[str, float]:
+    """Extract positive per-shape latencies from a passing Full Evaluate record."""
+    if record.get("operation") != "evaluate":
+        return {}
+    try:
+        from aka.experiment.frontier import standard_full_evaluation
+        parsed = standard_full_evaluation(dict(record))
+        if isinstance(parsed, Mapping) and parsed.get("passed") is True:
+            lats = parsed.get("latencies")
+            if isinstance(lats, Mapping) and lats:
+                return {str(k): float(v) for k, v in lats.items() if _finite_pos(v) is not None}
+    except Exception:
+        pass
+    view = _extract_agent_view(record)
+    if view.get("status") != "completed":
+        return {}
+    result = view.get("result")
+    if not isinstance(result, Mapping):
+        return {}
+    if result.get("correct") is not True and result.get("all_pass") is not True:
+        return {}
+    by_shape = result.get("latency_us_by_shape")
+    if isinstance(by_shape, Mapping) and by_shape:
+        return {str(k): float(v) for k, v in by_shape.items() if _finite_pos(v) is not None}
+    return {}
+
+
+def _commit_source_text(workspace: Path, commit_id: str) -> str:
+    """Read kernel.py text at a historical Git commit without touching the working tree."""
+    if not commit_id or not (workspace / ".git").exists():
+        return ""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(workspace), "show", f"{commit_id}:kernel.py"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout[:120000]
+    except Exception:
+        pass
+    return ""
+
+
+def _commit_children_counts(workspace: Path, commits: set[str]) -> dict[str, int]:
+    """Count direct child commits in the local Git DAG for each commit in `commits`."""
+    counts = {c: 0 for c in commits}
+    if not commits or not (workspace / ".git").exists():
+        return counts
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(workspace), "rev-list", "--all", "--parents", "-n", "500"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return counts
+        for line in proc.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            for parent in parts[1:]:
+                if parent in counts:
+                    counts[parent] += 1
+    except Exception:
+        pass
+    return counts
+
+
+def _worktree_by_commit(workspace: Path) -> dict[str, str]:
+    """Map commit SHA -> retained scratch/worktrees/<slot> relative path when present."""
+    wt_root = workspace / "scratch" / "worktrees"
+    if not wt_root.is_dir():
+        return {}
+    mapping: dict[str, str] = {}
+    try:
+        entries = sorted(wt_root.iterdir())
+    except OSError:
+        return {}
+    for entry in entries:
+        if not entry.is_dir() or entry.is_symlink() or not (entry / ".git").is_file():
+            continue
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(entry), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode == 0:
+                sha = proc.stdout.strip()
+                if sha and sha not in mapping:
+                    mapping[sha] = f"scratch/worktrees/{entry.name}"
+        except Exception:
+            continue
+    return mapping
+
+
+def build_candidate_archive(
+    store: Any,
+    visible_record_ids: Sequence[str] | set[str],
+    workspace: Path,
+    *,
+    target_primitives: Sequence[str] = (),
+    limit: int = 6,
+) -> list[dict[str, Any]]:
+    """Build a multi-dimensional archive of branchable historical commits.
+
+    Selects up to `limit` distinct passing-Full-Evaluate commits across three roles:
+    1. `top_geomean` (up to 2 lowest global GeoMean commits — exploitation leaders)
+    2. `shape_specialist` (up to 2 commits winning the most individual Shapes — crossover parents)
+    3. `arch_diverse` (MAP-Elites diversity over observed target-hardware Wiki primitives)
+
+    Each entry carries Git DAG `children` count and retained `worktree` path (if any)
+    so the Architect Agent can perform non-greedy parent selection, resume, or crossover.
+    """
+    best_by_commit: dict[str, dict[str, Any]] = {}
+    for rid in sorted(visible_record_ids):
+        try:
+            rec = store.read(rid)
+        except Exception:
+            continue
+        if not isinstance(rec, Mapping):
+            continue
+        gm = _full_eval_geomean_us(rec)
+        if gm is None:
+            continue
+        commit = _record_commit_id(rec)
+        if not commit:
+            continue
+        lats = _full_eval_latencies_by_shape(rec)
+        prev = best_by_commit.get(commit)
+        if prev is None or gm < prev["latency_us_geomean"]:
+            best_by_commit[commit] = {
+                "kernel_commit_id": commit,
+                "gateway_record_id": rid,
+                "latency_us_geomean": gm,
+                "latencies": lats,
+            }
+
+    if not best_by_commit:
+        return []
+
+    # Per-shape Pareto winners across all passing-FE commits
+    all_shapes: set[str] = set()
+    for item in best_by_commit.values():
+        all_shapes.update(item["latencies"].keys())
+    shape_wins: dict[str, int] = {c: 0 for c in best_by_commit}
+    for shape in sorted(all_shapes):
+        best_c = None
+        best_v = None
+        for c, item in best_by_commit.items():
+            v = item["latencies"].get(shape)
+            if v is not None and (best_v is None or v < best_v):
+                best_v = v
+                best_c = c
+        if best_c is not None:
+            shape_wins[best_c] += 1
+
+    # Hardware-agnostic primitive signature for each commit
+    clean_prims = [str(p) for p in dict.fromkeys(target_primitives) if isinstance(p, str) and p]
+    prim_by_commit: dict[str, list[str]] = {}
+    for c in best_by_commit:
+        if not clean_prims:
+            prim_by_commit[c] = []
+            continue
+        src_low = _commit_source_text(workspace, c).casefold()
+        prim_by_commit[c] = [p for p in clean_prims if p.casefold() in src_low]
+
+    children_counts = _commit_children_counts(workspace, set(best_by_commit))
+    wt_map = _worktree_by_commit(workspace)
+    total_shapes = len(all_shapes)
+
+    def _entry(commit: str, role: str) -> dict[str, Any]:
+        item = best_by_commit[commit]
+        row: dict[str, Any] = {
+            "role": role,
+            "kernel_commit_id": commit,
+            "gateway_record_id": item["gateway_record_id"],
+            "latency_us_geomean": item["latency_us_geomean"],
+            "pareto_shape_wins": shape_wins.get(commit, 0),
+            "total_shapes": total_shapes,
+            "children": children_counts.get(commit, 0),
+            "primitives": prim_by_commit.get(commit, [])[:4],
+        }
+        wt = wt_map.get(commit)
+        if wt:
+            row["worktree"] = wt
+        return row
+
+    selected: list[dict[str, Any]] = []
+    chosen: set[str] = set()
+    by_gm = sorted(best_by_commit, key=lambda c: (best_by_commit[c]["latency_us_geomean"], c))
+
+    # 1. Top-2 global GeoMean leaders
+    for c in by_gm[:2]:
+        selected.append(_entry(c, "top_geomean"))
+        chosen.add(c)
+
+    # 2. Up to 2 per-shape Pareto specialists not yet selected
+    specialists = sorted(
+        (c for c in best_by_commit if c not in chosen and shape_wins.get(c, 0) > 0),
+        key=lambda c: (-shape_wins[c], best_by_commit[c]["latency_us_geomean"], c),
+    )
+    for c in specialists[:2]:
+        if len(selected) >= limit:
+            break
+        selected.append(_entry(c, "shape_specialist"))
+        chosen.add(c)
+
+    # 3. Remaining slots: MAP-Elites diversity by primitive signature (preferring novel primitives)
+    if len(selected) < limit:
+        covered_sigs = {tuple(prim_by_commit.get(c, [])) for c in chosen}
+        best_per_sig: dict[tuple[str, ...], str] = {}
+        for c in by_gm:
+            if c in chosen:
+                continue
+            sig = tuple(prim_by_commit.get(c, []))
+            if sig not in covered_sigs and sig not in best_per_sig:
+                best_per_sig[sig] = c
+        diverse = sorted(
+            best_per_sig.values(),
+            key=lambda c: (-len(prim_by_commit.get(c, [])), best_by_commit[c]["latency_us_geomean"], c),
+        )
+        for c in diverse:
+            if len(selected) >= limit:
+                break
+            selected.append(_entry(c, "arch_diverse"))
+            chosen.add(c)
+
+    return selected
+
+
 def select_key_findings(
     experiments: Sequence[Mapping[str, object]],
     *,
@@ -577,6 +816,34 @@ def render_progress_digest(
             note = item.get("note")
             suffix = f" | {note}" if isinstance(note, str) and note else ""
             sec.append(f"- `{commit}` | {float(us):.2f} us ({delta_s}) | `{gid}`{suffix}")
+        sec.append("")
+        sections.append(sec)
+
+    archive = digest.get("candidate_archive")
+    if isinstance(archive, list) and archive:
+        sec = ["## Candidate archive (branchable historical commits)", ""]
+        for item in archive:
+            if not isinstance(item, Mapping):
+                continue
+            commit = str(item.get("kernel_commit_id") or "")[:10]
+            if not commit:
+                continue
+            role = str(item.get("role") or "candidate")
+            us = item.get("latency_us_geomean")
+            wins = int(item.get("pareto_shape_wins") or 0)
+            tot = int(item.get("total_shapes") or 0)
+            children = int(item.get("children") or 0)
+            prims = [str(p) for p in (item.get("primitives") or []) if isinstance(p, str) and p][:3]
+            wt = item.get("worktree")
+            parts = [f"[{role}] `{commit}`", f"{float(us):.2f} us"]
+            if tot > 0:
+                parts.append(f"wins {wins}/{tot} shapes")
+            parts.append(f"children={children}")
+            if prims:
+                parts.append("prims: " + ", ".join(f"`{p}`" for p in prims))
+            if isinstance(wt, str) and wt:
+                parts.append(f"wt: `{wt}`")
+            sec.append("- " + " | ".join(parts))
         sec.append("")
         sections.append(sec)
 

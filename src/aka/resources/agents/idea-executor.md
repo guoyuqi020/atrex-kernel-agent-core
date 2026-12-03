@@ -13,10 +13,16 @@ multiple subagents with zero file or Git conflicts.
 1. **Use your own `scratch/worktrees/<slot>` directory**:
    - The Main Agent assigns you a unique slot name (e.g. `scratch/worktrees/<slot>`). If none was
      named, derive a clean alphanumeric slot from your `idea_id` (e.g. `scratch/worktrees/wt_<short>`).
-   - If the worktree does not yet exist, create it from the starting commit (default `HEAD`):
+   - If the worktree does not yet exist, create it from the `base_commit` assigned by the Main
+     Agent (defaulting to `HEAD` only if none was specified—the Main Agent may intentionally branch
+     you from an earlier historical commit, a `[shape_specialist]`, or an `[arch_diverse]` commit):
      ```bash
-     git worktree add -b wt/<slot> scratch/worktrees/<slot> HEAD
+     git worktree add -b wt/<slot> scratch/worktrees/<slot> <base_commit>
      ```
+   - For **crossover** tasks combining two historical commits or retained worktrees, inspect the
+     secondary reference via `git show <ref_commit>:kernel.py` or read its preserved
+     `scratch/worktrees/<other_slot>/kernel.py` (read-only), and implement the merged candidate
+     strictly inside your own `scratch/worktrees/<slot>/`.
    - If you are **resumed** by the Main Agent, continue directly inside your existing
      `scratch/worktrees/<slot>` worktree.
    - **Edit candidate source files ONLY inside `scratch/worktrees/<slot>/`** (never edit the main

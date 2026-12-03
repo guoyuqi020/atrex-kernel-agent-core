@@ -706,3 +706,130 @@ def test_worktree_snapshot_overlay_and_concurrent_git_commits(tmp_path):
     assert wt_a.is_dir() and wt_b.is_dir()
 
 
+def test_candidate_archive_selects_top_specialist_and_diverse_commits_with_dag_and_worktree(tmp_path):
+    from aka.workflow.light.host.progress_digest import build_candidate_archive
+
+    service = _make_service(
+        tmp_path,
+        modules=("ideas", "experiments"),
+        platform="ZW-M890P",
+        arch="sm_89",
+        with_wiki_symlink=True,
+    )
+    ws = service.workspace
+    store = MeasurementStore(service.measurement_root)
+
+    def _eval_commit(tag: str, code: str, by_shape: dict[str, float], target_dir: Path | None = None) -> tuple[str, str]:
+        d = target_dir or ws
+        (d / "kernel.py").write_text(code, encoding="utf-8")
+        subprocess.run(["git", "-C", str(d), "add", "kernel.py"], check=True)
+        subprocess.run(["git", "-C", str(d), "commit", "-qm", tag], check=True)
+        commit = subprocess.run(
+            ["git", "-C", str(d), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        src = code.encode("utf-8")
+        kernel = store.kernel(src, commit)
+        vals = list(by_shape.values())
+        gm = 1.0
+        for v in vals:
+            gm *= v
+        gm = gm ** (1.0 / len(vals))
+        sample = {
+            "all_pass": True,
+            "correct": True,
+            "mode": "full",
+            "latency_us_by_shape": by_shape,
+            "latency_us_geomean": gm,
+        }
+        with store.reserve(
+            {
+                "operation": "evaluate",
+                "options": {
+                    "command": ["python3", "test_kernel.py"],
+                    "evaluation_mode": "full",
+                    "evaluation_policy": {"mode": "full"},
+                },
+                "inputs": {"kernel.py": Artifact(src).digest},
+                "kernel_ids": {"candidate": commit},
+                "tag": tag,
+            },
+            {"candidate": kernel},
+            request_id=f"arch-{tag}",
+        ) as task:
+            rec = task.finish({"exit_code": 0, "stdout": json.dumps(sample) + "\n", "stderr": ""}, cacheable=True)
+        service.observe_measurement(rec["response"]["agent_result"], update_working_head=(target_dir is None))
+        return commit, rec["gateway_record_id"]
+
+    # Base commit (will have multiple children)
+    c_base, r_base = _eval_commit("base", "// baseline\ndef kernel(): pass\n", {"0": 600.0, "1": 600.0})
+    # Global top #1 (wins shape 0)
+    c_top1, r_top1 = _eval_commit(
+        "top1",
+        "// ppu.mma.sync.aligned.m16n16k32\ndef kernel(): return 1\n",
+        {"0": 200.0, "1": 312.5},
+    )
+    # Global top #2 (child of top1)
+    c_top2, r_top2 = _eval_commit(
+        "top2",
+        "// ppu.mma.sync.aligned.m16n16k32 v2\ndef kernel(): return 2\n",
+        {"0": 250.0, "1": 313.6},
+    )
+    # Branch from base into retained worktrees for specialist + arch_diverse
+    wt_spec = ws / "scratch" / "worktrees" / "spec_small"
+    wt_div = ws / "scratch" / "worktrees" / "aiu_v1"
+    (ws / "scratch" / "worktrees").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(ws), "worktree", "add", "-b", "wt/spec", str(wt_spec), c_base], check=True)
+    subprocess.run(["git", "-C", str(ws), "worktree", "add", "-b", "wt/aiu", str(wt_div), c_base], check=True)
+
+    # Slower global GeoMean (~350 us) but dominates shape 1 (122.5 us vs 312.5 us)
+    c_spec, r_spec = _eval_commit(
+        "spec",
+        "// shape-1 specialist\ndef kernel(): return 3\n",
+        {"0": 1000.0, "1": 122.5},
+        target_dir=wt_spec,
+    )
+    # Slower global GeoMean (420 us) but uses novel high-upside primitives
+    c_div, r_div = _eval_commit(
+        "div",
+        "// ppu.cp.async.aiu.bulk.tensor + ppu.ldmatrix.swzl\ndef kernel(): return 4\n",
+        {"0": 420.0, "1": 420.0},
+        target_dir=wt_div,
+    )
+
+    archive = build_candidate_archive(
+        store,
+        {r_base, r_top1, r_top2, r_spec, r_div},
+        ws,
+        target_primitives=[
+            "ppu.mma.sync.aligned.m16n16k32",
+            "ppu.cp.async.aiu.bulk.tensor",
+            "ppu.ldmatrix.swzl",
+        ],
+    )
+    by_commit = {row["kernel_commit_id"]: row for row in archive}
+    assert by_commit[c_top1]["role"] == "top_geomean"
+    assert by_commit[c_top1]["children"] >= 1
+    assert by_commit[c_top2]["role"] == "top_geomean"
+    assert by_commit[c_spec]["role"] == "shape_specialist"
+    assert by_commit[c_spec]["pareto_shape_wins"] == 1
+    assert by_commit[c_spec]["children"] == 0
+    assert by_commit[c_spec]["worktree"] == "scratch/worktrees/spec_small"
+    assert by_commit[c_div]["role"] == "arch_diverse"
+    assert by_commit[c_div]["children"] == 0
+    assert by_commit[c_div]["worktree"] == "scratch/worktrees/aiu_v1"
+    assert "ppu.cp.async.aiu.bulk.tensor" in by_commit[c_div]["primitives"]
+    assert "ppu.ldmatrix.swzl" in by_commit[c_div]["primitives"]
+
+    # Verify PROGRESS.md renders the archive cleanly
+    service.publish_research_files()
+    progress = (ws / "PROGRESS.md").read_text(encoding="utf-8")
+    assert "## Candidate archive (branchable historical commits)" in progress
+    assert "[top_geomean]" in progress
+    assert "[shape_specialist]" in progress
+    assert "[arch_diverse]" in progress
+    assert "wt: `scratch/worktrees/aiu_v1`" in progress
+    assert "children=0" in progress
+
+
+
