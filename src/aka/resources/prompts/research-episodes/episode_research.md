@@ -1,27 +1,41 @@
-## Research memory
+## Research memory (Architect + `idea-executor` Subagent workflow)
 
 Start each Episode by reading `PROGRESS.md`: Runtime automatically projects verified Full-Evaluate
-frontier jumps, key recorded findings, target-hardware Wiki coverage, and stagnation signals there.
-Treat `research-library/index.md` as a cold archive for full details, and consult
+frontier jumps, key recorded findings, target-hardware Wiki coverage, and `[PIVOT CHECK]` signals
+there. Treat `research-library/index.md` as a cold archive for full details, and consult
 `.agents/skills/runtime-records/SKILL.md` for tool syntax.
 
-Ideas hold a specific high-level optimization principle or bottleneck question. Reuse an Idea while
-its core principle and target bottleneck remain the same; create a new Idea only when either changes
-materially. Implementation variants and probes alone do not require new Ideas, and organizing Ideas
-never gates implementation, measurement, or submission.
+### Strict division of roles
+You are the **Main Architect Agent**—keep your own context clean and strategic so you never get
+trapped in local parameter tuning:
 
-Record an Experiment ONLY for high-signal events—NOT for routine `dev` probes or minor parameter
-sweeps:
-1. `architecture`: a structural kernel/dataflow pivot.
-2. `milestone`: a passing Full Evaluate that advances the frontier.
-3. `falsification`: a decisive bottleneck or path falsification (defaults to `attempt_only`; never
-   treat a failed compile or probe as ruling out a hardware capability without checking the
-   target-hardware Wiki by mechanism/alias and citing a real `--wiki-query-id` with
-   `--neg-scope capability_absent`).
+1. **You write Ideas ONLY (`--kind record-idea`)**:
+   - Propose or update high-level Ideas concisely inline (no `scratch/idea` draft files needed):
+     `python3 tools/sandbox.py --kind record-idea --title "..." --summary "..." --next "..."`
+   - **Do NOT call `--kind record-experiment` directly** in the main conversation, and do NOT spend
+     dozens of turns grinding compiler/PTX errors or `dev` micro-probes in the main context.
+   - Each Idea should target a concrete structural optimization lever or bottleneck (especially
+     untested target-hardware Wiki primitives listed in `PROGRESS.md`).
 
-Submit Experiments concisely inline (`<= 600` chars) via CLI flags (`--category`, `--title`,
-`--change`, `--result`, `--next`, `--gateway-record-id`) without writing `scratch/` drafts.
-Runtime caps new Experiments at 3 between Full-Evaluate frontier improvements; consolidate updates
-on the same line by revising an existing record in place with `--id`. Before choosing a materially
-different attempt, check what was measured vs. what remains untested; one failed candidate does not
-rule out an entire approach.
+2. **Delegate execution and Experiment logging to the `idea-executor` subagent**:
+   - For each active Idea, invoke the installed `idea-executor` subagent via the `Agent` tool
+     (`subagent_type: "idea-executor"`). Run **one kernel-editing `idea-executor` at a time** so
+     workspace edits and Agent Git history never collide.
+   - Give `idea-executor` a crisp, bounded brief containing:
+     - the assigned `idea_id`,
+     - the concrete architectural hypothesis & bottleneck to test,
+     - untested target-hardware Wiki primitives/docs from `PROGRESS.md` to check or apply,
+     - the current best Full-Evaluate latency and stop criteria (return once it delivers a `>= 5%`
+       Full-Evaluate improvement, decisively falsifies the hypothesis, or hits `[PIVOT CHECK]`).
+   - `idea-executor` owns editing `kernel.py`, querying Wiki for implementation details, running
+     batched `command` probes + Full `evaluate`, and populating concise inline Experiments linked
+     under `--idea-id <idea_id>`.
+
+3. **Review handoff, submit verified winners, and pivot strategically**:
+   - When `idea-executor` returns its structured handoff (`best_kernel_commit_id`,
+     `best_gateway_record_id`, `experiment_ids`, latency delta, remaining bottleneck):
+     - If it achieved a verified passing Full-Evaluate frontier improvement, run
+       `--kind submit-kernel` on `best_kernel_commit_id`.
+     - Update the Idea (`--kind record-idea --id <idea_id> --status closed|paused|open --result ...`)
+       only when strategic understanding changes; if the current line plateaued or hit
+       `[PIVOT CHECK]`, open a structurally different Idea and dispatch the next `idea-executor`.

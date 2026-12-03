@@ -33,6 +33,10 @@ def runtime_resource_registry(campaign_root: Path, *, agate_tools, wiki: bool, r
         excluded_plugins=() if wiki else ("gpu-wiki",), excluded_skills=excluded)
 
 
+def _idea_executor_agent_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "resources" / "agents" / "idea-executor.md"
+
+
 def install_runtime_resources(campaign, workspace: Path) -> None:
     """Refresh non-source inputs without changing the Agent's index or ignore file."""
     owner = campaign.candidate_workspace
@@ -42,6 +46,15 @@ def install_runtime_resources(campaign, workspace: Path) -> None:
     owner.install_files(workspace, campaign.problem.agent.files, immutable=True)
     owner.install_files(workspace, campaign.problem_provider.runtime_files(campaign.problem), immutable=True)
     campaign._module_resources.install(workspace)
+    research_modules = set(getattr(campaign, "research_modules", ()) or ())
+    if research_modules == {"ideas", "experiments"}:
+        agent_src = _idea_executor_agent_path()
+        if agent_src.is_file():
+            owner.install_files(
+                workspace,
+                (WorkspaceFile(".claude/agents/idea-executor.md", source=agent_src),),
+                immutable=False,
+            )
     install_reference_knowledge(workspace, campaign.agent_reference_paths)
     from .research.history import install_history
     install_history(campaign.campaign_root, workspace)

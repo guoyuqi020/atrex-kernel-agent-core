@@ -507,3 +507,98 @@ def test_progress_md_projects_bounded_factual_digest(tmp_path):
     }
     rendered = "\n".join(render_progress_digest(huge_digest))
     assert len(rendered.encode("utf-8")) <= MAX_DIGEST_BYTES
+
+
+def test_inline_record_idea_cli_without_scratch_directory():
+    payload = sandbox_cli.journal_request(
+        "record-idea",
+        [
+            "--kind", "record-idea",
+            "--title", "Async tensor pipeline",
+            "--summary", "Overlap global loads with MMA using hardware async bulk copy",
+            "--next", "Dispatch idea-executor to prototype single-stage pipeline",
+        ],
+    )
+    assert payload["operation"] == "idea_update"
+    req = payload["request"]
+    assert req["name"] == "Async tensor pipeline"
+    assert "Overlap global loads" in req["content"]
+    assert "Next: Dispatch idea-executor" in req["content"]
+
+
+@pytest.mark.parametrize("modules", [(), ("ideas",), ("experiments",), ("ideas", "experiments")])
+def test_idea_executor_agent_installed_only_for_both_mode(tmp_path, modules):
+    from types import SimpleNamespace
+    from aka.task.candidate_workspace.content import install_files
+    from aka.workflow.light.runtime_resources import install_runtime_resources
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    campaign_root = tmp_path / "campaign"
+    campaign_root.mkdir()
+    campaign = SimpleNamespace(
+        research_modules=modules,
+        candidate_workspace=SimpleNamespace(install_files=install_files),
+        problem=SimpleNamespace(agent=SimpleNamespace(files=())),
+        problem_provider=SimpleNamespace(runtime_files=lambda _p: ()),
+        _module_resources=SimpleNamespace(install=lambda _ws: None),
+        agent_reference_paths=(),
+        campaign_root=campaign_root,
+    )
+    install_runtime_resources(campaign, workspace)
+    agent_file = workspace / ".claude" / "agents" / "idea-executor.md"
+    assert agent_file.is_file() == (set(modules) == {"ideas", "experiments"})
+    if agent_file.is_file():
+        text = agent_file.read_text(encoding="utf-8")
+        assert "name: idea-executor" in text
+        assert "--idea-id" in text
+        assert "Do NOT call `--kind record-idea`" in text
+        assert "Do NOT call `--kind submit-kernel`" in text
+        for forbidden in ("PPU", "ZW-M890P", "NVIDIA", "Blackwell", "Hopper"):
+            assert forbidden.casefold() not in text.casefold()
+
+
+def test_small_fe_tweak_does_not_reset_stagnation_while_5pct_jump_does(tmp_path):
+    service = _make_service(tmp_path, modules=("experiments",))
+    fe0 = _record_full_eval(service, 1, 500.0, correct=True)
+    time.sleep(0.02)
+    for idx in range(3):
+        service.execute({
+            "operation": "experiment_record",
+            "request": {
+                "category": "architecture",
+                "name": f"Local tweak {idx + 1}",
+                "content": f"Small parameter tweak {idx + 1}.",
+                "gateway_record_ids": [fe0],
+            },
+        })
+
+    # Tiny 2% FE improvement (500 -> 490) must NOT reset the 3-record stagnation budget
+    time.sleep(0.02)
+    fe_tiny = _record_full_eval(service, 2, 490.0, correct=True)
+    with pytest.raises(AgentRequestError) as exc_cap:
+        service.execute({
+            "operation": "experiment_record",
+            "request": {
+                "category": "architecture",
+                "name": "Another tweak after tiny 2% FE",
+                "content": "Should still hit record budget.",
+                "gateway_record_ids": [fe_tiny],
+            },
+        })
+    assert exc_cap.value.response["error"]["code"] == "record_budget_reached"
+
+    # Substantial >= 5% FE improvement (500 -> 440, -12%) DOES reset the budget
+    time.sleep(0.02)
+    fe_big = _record_full_eval(service, 3, 440.0, correct=True)
+    res = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "architecture",
+            "name": "Next structural step after 12% FE jump",
+            "content": "Allowed because substantial FE jump reset budget.",
+            "gateway_record_ids": [fe_big],
+        },
+    })
+    assert res["status"] == "recorded"
+

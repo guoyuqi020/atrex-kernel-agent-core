@@ -21,6 +21,7 @@ MAX_CONCISE_TITLE_CHARS = 120
 MAX_CONCISE_CONTENT_CHARS = 600
 MAX_UNIMPROVED_RECORDS = 3
 STAGNATION_PROBE_THRESHOLD = 12
+MIN_SUBSTANTIAL_IMPROVE_RATIO = 0.05
 MAX_DIGEST_BYTES = 1800
 
 _CATEGORY_PRIORITY = {"architecture": 0, "falsification": 1, "milestone": 2}
@@ -163,7 +164,9 @@ def analyze_frontier_and_stagnation(
     passing_fe_rows.sort(key=lambda item: (item[0], item[1]))
     jumps: list[dict[str, Any]] = []
     best_us: float | None = None
+    best_substantial_us: float | None = None
     last_fe_improve_ts: float | None = None
+    last_substantial_fe_ts: float | None = None
     for ts, rid, commit, gm in passing_fe_rows:
         if best_us is None or gm < best_us * (1.0 - 1e-6):
             delta_pct = None if best_us is None else ((gm - best_us) / best_us) * 100.0
@@ -176,13 +179,21 @@ def analyze_frontier_and_stagnation(
             })
             best_us = gm
             last_fe_improve_ts = ts
+        if (
+            best_substantial_us is None
+            or gm <= best_substantial_us * (1.0 - MIN_SUBSTANTIAL_IMPROVE_RATIO)
+        ):
+            best_substantial_us = gm
+            last_substantial_fe_ts = ts
 
-    # Count probes after latest Full-Evaluate improvement
+    # Count probes after latest substantial (>= 5%) Full-Evaluate improvement
+    # so tiny 1-3% local-tuning tweaks cannot reset [PIVOT CHECK] or record budget.
+    reset_ts = last_substantial_fe_ts
     dev_since = 0
     eval_since = 0
     other_probe_since = 0
     for ts, _rid, rec in records:
-        if last_fe_improve_ts is not None and ts <= last_fe_improve_ts:
+        if reset_ts is not None and ts <= reset_ts:
             continue
         op = rec.get("operation")
         if op == "dev":
@@ -192,7 +203,7 @@ def analyze_frontier_and_stagnation(
         elif op in {"command", "check", "profile"}:
             other_probe_since += 1
 
-    # Count local non-milestone experiment creations since latest FE improvement
+    # Count local non-milestone experiment creations since latest substantial FE improvement
     records_since_fe = 0
     for exp in experiments:
         if not isinstance(exp, Mapping):
@@ -204,9 +215,9 @@ def analyze_frontier_and_stagnation(
         if exp.get("category") == "milestone" and (gw_set & passing_fe_ids):
             continue
         exp_ts = _record_timestamp(exp)
-        if last_fe_improve_ts is None:
+        if reset_ts is None:
             records_since_fe += 1
-        elif exp_ts is not None and exp_ts > last_fe_improve_ts:
+        elif exp_ts is not None and exp_ts > reset_ts:
             records_since_fe += 1
         elif exp_ts is None and not (gw_set & passing_fe_ids):
             records_since_fe += 1

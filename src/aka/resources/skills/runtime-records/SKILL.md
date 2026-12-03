@@ -48,17 +48,22 @@ Ideas within the work.
 There is no target Idea count. One Idea is enough when the work remains within one question;
 several are useful when genuinely different approaches emerge. Recording or splitting an Idea
 never gates implementation, measurement or submission, and need not precede an exploratory probe.
-Start with `proposal.md` in a scratch directory, then save:
+Prefer concise inline flags without writing `scratch/idea` drafts:
 
 ```bash
-python3 tools/sandbox.py --kind record-idea --directory scratch/idea
+python3 tools/sandbox.py --kind record-idea \
+  --title "Hardware async tensor pipeline with swizzled SMEM" \
+  --summary "Overlap global-to-shared loads with compute using target-hardware async copy and conflict-free swizzle" \
+  --next "Prototype single-stage async pipeline and verify >= 5% speedup on Full Evaluate"
 ```
 
-Only `proposal.md` is required. Add `spec.md` for constraints and validation questions,
-`design.md` for implementation branches and unknowns, and `tasks.md` for executable next steps.
-Do not restate or weaken the authoritative problem contract. These documents are optional aids,
-not phases or prerequisites for implementation. Each directory save publishes a complete snapshot;
-omitted optional files are absent from the new version. A single `--document` updates the proposal.
+When both Ideas and Experiments are enabled, the Main Agent writes/updates Ideas only and delegates
+implementation, GPU measurements, and linked Experiment recording (`--idea-id <idea_id>`) to the
+`idea-executor` subagent.
+
+Optional `--directory` (with `proposal.md` and optional `spec.md`/`design.md`/`tasks.md`) remains
+supported when a multi-document Idea is genuinely helpful, and `--document` updates the proposal.
+Do not restate or weaken the authoritative problem contract.
 
 `open`, `paused` and `closed` are optional, reversible labels. There is no start/finish protocol.
 See the [Idea example](references/idea-example.md) for a document that accumulates understanding
