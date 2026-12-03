@@ -1,0 +1,38 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.instruction.ppu-mma-sync-m16n16k32",
+ "type": "instruction",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "isa": "ptx",
+  "mnemonic": "ppu.mma.sync.aligned.m16n16k32",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "syntax": [
+   "ppu.mma.sync.aligned.m16n16k32.row.col.f32.e4m3.e4m3.f32 {%0,%1,%2,%3,%4,%5,%6,%7}, {%8,%9,%10,%11}, {%12,%13,%14,%15}, {%16,%17,%18,%19,%20,%21,%22,%23};"
+  ],
+  "semantics": "PPU0015 (tc02) warp-level 16x16x32 FP8 matrix multiply-accumulate with FP32 accumulator (8 output registers per lane vs 4 for m16n8k32), doubling N-width per MMA instruction compared to standard m16n8k32."
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "CUTLASS/CuTe re-engineered for PPU (actlize mma_ppu0015.hpp)",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}

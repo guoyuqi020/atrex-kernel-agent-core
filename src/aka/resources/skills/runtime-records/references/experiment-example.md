@@ -1,32 +1,41 @@
-# Experiment example
+# Experiment examples
 
-An Experiment is a short historical note about one implementation attempt, probe or test.
-Illustrative content for `scratch/experiment.md`; replace evidence placeholders with real IDs.
-Headings are optional.
+Record only high-signal events (`architecture`, `milestone`, or `falsification`) using inline CLI
+flags (`<= 600` chars content, `<= 120` chars title). Do not write note drafts into `scratch/`.
 
-```markdown
-# V-split with input reuse
+## Passing Full-Evaluate milestone
 
-Change: reuse inputs within each partition and combine outputs with a separate reduction kernel.
-Measurements: gateway-<actual-id-1>, gateway-<actual-id-2>.
-
-Observed:
-- Correctness passed for the measured scope.
-- Long sequences improved; short sequences regressed.
-- Reduction and extra-read costs have not been measured separately.
+```bash
+python3 tools/sandbox.py --kind record-experiment \
+  --category milestone \
+  --title "V-split with input reuse" \
+  --change "Reused inputs per partition with a separate reduction pass" \
+  --result "Full Evaluate passed; long shapes -19%, short shapes +4%" \
+  --next "Gate split-K on sequence length >= 2048" \
+  --gateway-record-id gateway-<actual-id-1>
 ```
 
-Record what was actually tried, the evidence, and the observation or failure. A short local
-interpretation is useful when it clarifies the result; no complete causal explanation is required.
-Do not fill in a new goal, full design, remaining-branch inventory or next-step plan just to save
-an attempt. Evidence may be absent for an unmeasured note; say what remains unverified.
+## Decisive falsification (attempt-only vs. verified capability check)
+
+```bash
+python3 tools/sandbox.py --kind record-experiment \
+  --category falsification \
+  --neg-scope attempt_only \
+  --title "Naive shared-memory padding exceeded occupancy cap" \
+  --change "Added +8 stride padding per tile row" \
+  --result "Dev probe regressed +14% due to active block drop" \
+  --next "Check hardware-native swizzle primitives in Wiki before retrying" \
+  --gateway-record-id gateway-<actual-id-2>
+```
+
+Use `--neg-scope capability_absent` ONLY when citing both a real `--gateway-record-id` and a
+verified `--wiki-query-id` from the target-hardware Wiki; otherwise Runtime marks the claim
+`attempt_only`.
 <!-- ideas:start -->
 The Idea's `design.md` holds the current synthesis across attempts; `tasks.md` holds planned work.
-Link the attempt there when it changes understanding or a task, without copying its narrative.
+Link the attempt with `--idea-id` when it changes understanding or a task, without copying narrative.
 <!-- ideas:end -->
 
-Use repeatable `--gateway-record-id` flags for zero or more real Records and `references` in a
-JSON request to freeze supporting notes or scripts. Do not copy complete timing tables into prose.
-Default to a new Experiment for another trial, including changes to parameters or test method.
-Correct an existing record only for inaccurate text, evidence links or omitted already-obtained
-results. Save this result without waiting for the next trial.
+Use repeatable `--gateway-record-id` flags for real Records. Do not copy full timing tables into
+prose, and revise an existing record with `--id` instead of creating micro-probe records between
+Full-Evaluate improvements.

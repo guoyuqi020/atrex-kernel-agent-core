@@ -1,0 +1,38 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.instruction.ppu-ldmatrix-swzl",
+ "type": "instruction",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "isa": "ptx",
+  "mnemonic": "ppu.ldmatrix.swzl",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "syntax": [
+   "ppu.ldmatrix.swzl.sync.bulk.tensor.m8n8.x4.b16 {%0, %1, %2, %3}, [%4], %5, %6, %7;"
+  ],
+  "semantics": "PPU swizzled shared-memory matrix fragment load paired with ppu.cp.async.aiu.bulk.tensor (.swzl) tiles. Reads four 8x8 b16 fragments across a warp directly from hardware-swizzled shared memory without software XOR address computation."
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "CUTLASS/CuTe re-engineered for PPU (actlize copy_ppu0015_aiu.hpp)",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}

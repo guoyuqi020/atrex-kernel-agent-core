@@ -1,0 +1,45 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.arch-feature.aiu-bulk-tensor-copy",
+ "type": "arch-feature",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "feature": "aiu-bulk-tensor-copy",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "what": "The PPU Asynchronous Interface Unit (AIU) provides single-lane asynchronous global-to-shared bulk tensor transfers (including 2D tile and 5D im2col modes) with hardware boundary zero-padding (padz) and shared-memory swizzling (swzl).",
+  "why_it_matters": "NVIDIA TMA / cp.async.bulk syntax is not the ZW-M890P bulk copy interface. Using PPU-native ppu.cp.async.aiu.bulk.tensor with ppu.ldmatrix.swzl offloads tile staging, boundary clamping, and bank-conflict swizzling from thread loops.",
+  "parameters": {
+   "modes": "2D tile, 5D im2col",
+   "shared_alignment": ">=128B required",
+   "prefetch_hints": "128B and 256B L2 hints",
+   "swizzle": "Hardware XOR-16B swzl paired with ppu.ldmatrix.swzl"
+  },
+  "related_instructions": [
+   "ppu.cp.async.aiu.bulk.tensor",
+   "ppu.ldmatrix.swzl"
+  ]
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "CUTLASS/CuTe re-engineered for PPU (actlize copy_ppu0015_aiu.hpp)",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}

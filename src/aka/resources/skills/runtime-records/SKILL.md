@@ -7,10 +7,13 @@ description: Consult research memory, maintain an Idea, or record an experimenta
 
 ## Consult prior work
 
-Start with `research-library/index.md` to find a record's ID, title and latest visible document.
+Read `PROGRESS.md` first: Runtime automatically maintains a bounded factual digest of verified
+Full-Evaluate frontier jumps, key findings, target-hardware Wiki coverage, and stagnation checks.
+Treat `research-library/index.md` as a cold archive when you need the full text or evidence links of
+an earlier record.
 <!-- ideas:start -->
 For a known Idea, its `attempts.md` indexes linked Experiments, including failures and tentative
-results. Read the relevant documents and evidence before choosing a different attempt.
+results. Read only the specific documents you need before choosing a different attempt.
 <!-- ideas:end -->
 Indexes are navigation, not summaries. Gateway Records are measurement authority; research
 interpretations can be corrected. Review labels do not rank optimization opportunities.
@@ -63,14 +66,35 @@ and remaining branches. Its headings are illustrative, not required.
 
 ## Experiments
 
-An Experiment is an attempt log, not a second project or lifecycle. It records one concrete implementation, probe or test. Combine small probes
-from the same attempt before recording. Default to a new Experiment when changing implementation,
-parameters or test method and running another trial. Save useful
-findings promptly without waiting for the next attempt or proving every mechanism.
+Record an Experiment ONLY for high-signal events—NOT for routine `dev` probes or micro-parameter
+sweeps:
+- `architecture`: a structural kernel/dataflow change or pivot.
+- `milestone`: a passing Full Evaluate that advances the frontier.
+- `falsification`: a decisive bottleneck or path falsification.
+
+Keep every Experiment concise (`<= 600` chars content, `<= 120` chars title) and submit directly
+with inline CLI flags—do NOT write note drafts under `scratch/` (keep `scratch/` strictly for
+temporary build/probe scripts):
 
 ```bash
-python3 tools/sandbox.py --kind record-experiment --document scratch/experiment.md
+python3 tools/sandbox.py --kind record-experiment \
+  --category milestone --title "Vectorized coalesced loader" \
+  --change "Switched GMEM load to 128-bit vectorized path with swizzled SMEM" \
+  --result "Full Evaluate passed at 312 us (-24% vs 410 us baseline)" \
+  --next "Test double-buffered async pipeline across K-tiles" \
+  --gateway-record-id gateway-...
 ```
+
+Runtime caps new Experiments at 3 between Full-Evaluate frontier improvements. When iterating on
+the same line before a new Full-Evaluate gain, revise the existing Experiment in place with
+`--id experiment_...` instead of creating new records.
+
+For `--category falsification`:
+- `--neg-scope` defaults to `attempt_only` (only this specific implementation attempt failed).
+- Use `--neg-scope capability_absent` ONLY after querying the target-hardware Wiki by mechanism or
+  alias and citing both a real `--gateway-record-id` and a real `--wiki-query-id`. Without those,
+  Runtime automatically downgrades the record to `attempt_only` (`[ATTEMPT_ONLY]`) so an unverified
+  probe never locks out a viable hardware feature.
 
 Add `--gateway-record-id gateway-...` for each relevant measurement, including failures.
 Evidence is optional for unmeasured notes; distinguish those from measured conclusions.
@@ -81,19 +105,15 @@ linking can happen later, and no association is inferred automatically. Linked a
 `research-library/experiments/<experiment_id>/vN/`. Follow the index for the current location.
 A task may link several attempts; checking off a task does not replace their results or evidence.
 <!-- ideas:end -->
-See the [Experiment example](references/experiment-example.md) for an attempt with evidence
-and actual observations. Record the change or probe, its evidence, and what happened; local
-interpretation is optional. Do not require a goal, complete design, remaining branches or next-step
-plan in every attempt.
+See the [Experiment example](references/experiment-example.md) for concise inline examples.
 <!-- ideas:start -->
-Keep the current cross-attempt synthesis in the Idea's `design.md` and planned work in `tasks.md`.
-An Experiment preserves the historical trial, not another copy of those documents.
+Keep any cross-attempt synthesis in the Idea's `design.md` and planned work in `tasks.md`.
+An Experiment preserves only the concise decision signal, not a duplicate of those documents.
 <!-- ideas:end -->
 
 <!-- experiments:start -->
-Use revision only to correct inaccurate text or evidence links, add results already obtained but
-omitted, or change an association. Later evidence belongs in a new attempt; it need not rewrite
-older interpretations. Read [corrections](references/journal.md#correct-an-experiment) only when needed.
+Use `--id EXPERIMENT_ID` to revise an existing Experiment in place when correcting text/evidence or
+consolidating ongoing trials on the same line. Read [corrections](references/journal.md#correct-an-experiment) only when needed.
 <!-- experiments:end -->
 
 <!-- ideas:start -->

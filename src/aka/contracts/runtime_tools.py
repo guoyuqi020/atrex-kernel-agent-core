@@ -5,7 +5,7 @@ from .agate_tools import normalize_agate_tools
 def runtime_tools(agate_tools, *, research_modules=(), submissions=False, wiki=False):
     kinds = list(normalize_agate_tools(agate_tools))
     if "ideas" in research_modules:
-        kinds.extend(("record-idea", "prioritize-idea"))
+        kinds.append("record-idea")
     if "experiments" in research_modules:
         kinds.append("record-experiment")
     if submissions:

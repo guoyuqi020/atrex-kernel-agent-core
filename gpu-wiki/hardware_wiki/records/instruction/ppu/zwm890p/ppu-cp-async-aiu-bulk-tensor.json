@@ -1,0 +1,38 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.instruction.ppu-cp-async-aiu-bulk-tensor",
+ "type": "instruction",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "isa": "ptx",
+  "mnemonic": "ppu.cp.async.aiu.bulk.tensor",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "syntax": [
+   "ppu.cp.async.aiu.bulk.tensor.shared.global.2d.tile.L2::128B.padz.swzl.b8 [%0], [%1], {%2, %3, %4}, {%5, %6, %7}, {%8, %9}, {%10, %11, %12}, %13;"
+  ],
+  "semantics": "PPU AIU asynchronous 2D bulk tensor copy from global memory to shared memory. Issued by a single lane; supports zero-padding past boundary rows (padz), L2 prefetch hint (L2::128B), and hardware XOR-16B swizzling (swzl) matching ppu.ldmatrix.swzl. Shared-memory destination must be >=128B aligned. Replaces NVIDIA cp.async.bulk / TMA on ZW-M890P."
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "CUTLASS/CuTe re-engineered for PPU (actlize copy_ppu0015_aiu.hpp)",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}

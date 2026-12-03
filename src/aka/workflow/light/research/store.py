@@ -676,28 +676,6 @@ class ResearchStore:
             skip_if_projection_unchanged="experiments",
         )
 
-    def prioritize(
-        self,
-        idea_id: str,
-        *,
-        before_idea_id: str | None = None,
-        after_idea_id: str | None = None,
-        reason: str,
-        origin: Mapping[str, object] | None = None,
-    ) -> dict[str, Any]:
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("Idea reorder requires a non-empty reason")
-        return self.append(
-            "idea.reordered",
-            {
-                "idea_id": idea_id,
-                "before_idea_id": before_idea_id,
-                "after_idea_id": after_idea_id,
-                "reason": reason.strip(),
-            },
-            origin=origin,
-        )
-
     def checkpoint_lineage(
         self, values: Mapping[str, object], *, origin: Mapping[str, object] | None = None
     ) -> dict[str, Any]:

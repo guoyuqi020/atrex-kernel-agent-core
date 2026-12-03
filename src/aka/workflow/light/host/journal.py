@@ -56,6 +56,19 @@ from aka.workflow.light.host.workspace import (
     relative_path,
 )
 from aka.agent.session_tail import read_regular_bytes
+from aka.workflow.light.host.progress_digest import (
+    EXPERIMENT_CATEGORIES,
+    EXPERIMENT_NEG_SCOPES,
+    MAX_CONCISE_CONTENT_CHARS,
+    MAX_CONCISE_TITLE_CHARS,
+    MAX_UNIMPROVED_RECORDS,
+    STAGNATION_PROBE_THRESHOLD,
+    analyze_frontier_and_stagnation,
+    collect_wiki_coverage,
+    render_progress_digest,
+    select_key_findings,
+    verified_wiki_query_ids,
+)
 from aka.workflow.light.research import ResearchStore
 
 IDEA_PROPOSAL_FIELDS = {"name", "content"}
@@ -78,7 +91,7 @@ _SHARED_GATEWAY_RECORD_REASONS = frozenset({
 EXPERIMENT_FIELDS = {"name", "content"}
 EXPERIMENT_OPTIONAL_FIELDS = {
     "experiment_id", "gateway_record_ids", "references", "implementation", "expectations", "next_step",
-    "intent", "interpretation",
+    "intent", "interpretation", "category", "neg_scope",
 }
 EXPERIMENT_EXPECTATION_FIELDS = {"scope", "prediction", "observation", "assessment"}
 EXPERIMENT_EXPECTATION_ASSESSMENTS = frozenset({"met", "missed", "unresolved"})
@@ -794,6 +807,7 @@ def _public_experiment(experiment: Mapping[str, object]) -> dict[str, Any]:
     for field in (
         "sequence",
         "recorded_at",
+        "updated_at",
         "before_kernel_id",
         "after_kernel_id",
         "source_diff_summary",
@@ -2387,6 +2401,9 @@ def _progress_markdown(
         "Each row is an observed per-Shape minimum, not a measured composite Kernel.",
         "",
     ])
+    digest_lines = render_progress_digest(board.get("progress_digest"))
+    if digest_lines:
+        lines.extend(digest_lines)
     return "\n".join(lines).encode()
 
 
@@ -2721,6 +2738,8 @@ def record_experiment(
     measurement_root: Path | None = None,
     archive_references: Callable[[str, int, object], list[str]] | None = None,
     review_claim: Callable[[str, Mapping[str, object]], dict[str, object]] | None = None,
+    wiki_enabled: bool = False,
+    verified_wiki_ids: AbstractSet[str] | None = None,
 ) -> dict[str, object]:
     value = dict(request)
     current = _mutable_journal(path, "experiments")
@@ -2810,20 +2829,70 @@ def record_experiment(
     interpretation = value.get("interpretation", previous.get("interpretation", ""))
     content = value.get("content", previous.get("content"))
     content = _document_text(content)
+    if len(content) > MAX_CONCISE_CONTENT_CHARS:
+        raise AgentRequestError(
+            f"Experiment content is {len(content)} characters (max {MAX_CONCISE_CONTENT_CHARS}).",
+            code="record_too_long",
+            next_action=(
+                f"Shorten the Experiment to <= {MAX_CONCISE_CONTENT_CHARS} characters using inline "
+                "flags (--title, --change, --result, --next) without writing a scratch/ draft."
+            ),
+        )
+    name = _text(value.get("name", previous.get("name")), "Experiment name")
+    if len(name) > MAX_CONCISE_TITLE_CHARS:
+        raise AgentRequestError(
+            f"Experiment title is {len(name)} characters (max {MAX_CONCISE_TITLE_CHARS}).",
+            code="title_too_long",
+            next_action=f"Shorten --title to <= {MAX_CONCISE_TITLE_CHARS} characters and resubmit.",
+        )
+    raw_category = value.get("category", previous.get("category"))
+    category: str | None = None
+    if raw_category is not None:
+        if not isinstance(raw_category, str) or raw_category not in EXPERIMENT_CATEGORIES:
+            raise field_error(
+                "category",
+                f"category must be one of: {', '.join(sorted(EXPERIMENT_CATEGORIES))}",
+                code="category_invalid",
+            )
+        category = raw_category
+    raw_neg_scope = value.get("neg_scope", previous.get("neg_scope"))
+    neg_scope: str | None = None
+    if raw_neg_scope is not None:
+        if not isinstance(raw_neg_scope, str) or raw_neg_scope not in EXPERIMENT_NEG_SCOPES:
+            raise field_error(
+                "neg_scope",
+                f"neg_scope must be one of: {', '.join(sorted(EXPERIMENT_NEG_SCOPES))}",
+                code="neg_scope_invalid",
+            )
+        neg_scope = raw_neg_scope
+    if category == "falsification" and neg_scope is None:
+        neg_scope = "attempt_only"
     revision = _experiment_revision(existing) + 1 if existing is not None else 1
-    experiment = {
+    now_iso = _now()
+    recorded_at = (
+        existing.get("recorded_at")
+        if existing is not None and isinstance(existing.get("recorded_at"), str)
+        else now_iso
+    )
+    experiment: dict[str, Any] = {
         "experiment_id": experiment_id,
         "revision": revision,
         "sequence": (
             existing.get("sequence", len(current["experiments"]) + 1)
             if existing is not None else len(current["experiments"]) + 1
         ),
-        "name": _text(value.get("name", previous.get("name")), "Experiment name"),
+        "name": name,
         "content": content,
         "intent": intent,
         "gateway_record_ids": record_ids,
         "interpretation": interpretation,
+        "recorded_at": recorded_at,
+        "updated_at": now_iso,
     }
+    if category is not None:
+        experiment["category"] = category
+    if neg_scope is not None:
+        experiment["neg_scope"] = neg_scope
     for key in ("implementation", "expectations", "next_step"):
         if key in value:
             experiment[key] = (
@@ -2889,6 +2958,32 @@ def record_experiment(
                             "Use applied, partially_applied, reference_only or rejected for disposition. "
                             "Reuse the existing Gateway Record IDs; do not rerun GPU measurements.",
             )
+    neg_scope_downgraded = False
+    neg_scope_advisory: str | None = None
+    if experiment.get("neg_scope") == "capability_absent":
+        has_gw = bool(record_ids)
+        cited_wiki = {
+            qid for qid in (experiment.get("wiki_query_ids") or [])
+            if isinstance(qid, str) and qid
+        }
+        has_verified_wiki = bool(
+            verified_wiki_ids and (cited_wiki & set(verified_wiki_ids))
+        )
+        missing_reasons: list[str] = []
+        if not has_gw:
+            missing_reasons.append("at least one Gateway Record ID (--gateway-record-id)")
+        if wiki_enabled and not has_verified_wiki:
+            missing_reasons.append("a verified hardware Wiki query ID (--wiki-query-id)")
+        if missing_reasons:
+            experiment["neg_scope"] = "attempt_only"
+            neg_scope_downgraded = True
+            neg_scope_advisory = (
+                "[ATTEMPT_ONLY: unverified capability claim] Downgraded neg_scope from "
+                "capability_absent to attempt_only because this record lacks "
+                + " and ".join(missing_reasons)
+                + ". Do not treat this hardware capability as ruled out; query the target-hardware "
+                "Wiki by mechanism/alias before concluding a capability is absent."
+            )
     if review_claim is not None:
         review_target = dict(experiment)
         if "references" in value:
@@ -2940,6 +3035,14 @@ def record_experiment(
         "experiment_id": experiment["experiment_id"],
         "revision": revision,
     }
+    if "category" in experiment:
+        result["category"] = experiment["category"]
+    if "neg_scope" in experiment:
+        result["neg_scope"] = experiment["neg_scope"]
+    if neg_scope_downgraded:
+        result["neg_scope_downgraded"] = True
+        if neg_scope_advisory:
+            result["advisory"] = neg_scope_advisory
     if review is not None:
         result["review"] = dict(review)
     return result
@@ -2984,6 +3087,7 @@ class SupervisorJournalService:
         origin: Mapping[str, object] | None = None,
         claim_reviewer: Callable[..., Mapping[str, object]] | None = None,
         claim_review_enabled: bool = False,
+        max_unimproved_records: int = MAX_UNIMPROVED_RECORDS,
     ) -> None:
         self.workspace = workspace
         self.git_workspace = git_workspace or workspace
@@ -3009,6 +3113,7 @@ class SupervisorJournalService:
             raise ValueError("claim_review_enabled must be boolean")
         self.claim_review_enabled = claim_review_enabled
         self.claim_reviewer = claim_reviewer
+        self.max_unimproved_records = max(1, int(max_unimproved_records))
         self.measurement_root = (
             measurement_root or campaign_root.parent / "measurements"
         )
@@ -3643,15 +3748,60 @@ class SupervisorJournalService:
             payload["last_correct_kernel_id"] = kernel_commit_id
         self.research.checkpoint_lineage(payload, origin=self.origin)
 
+    def _frontier_and_stagnation(
+        self,
+        *,
+        extra_record_ids: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """Compute verified Full-Evaluate frontier jumps and stagnation counts."""
+        from aka.experiment.measurement_store import MeasurementReadView
+
+        store = MeasurementReadView(self.measurement_root)
+        research = self.research.read()
+        trajectory = self.origin.get("trajectory", 1)
+        current_lineage = f"T{trajectory if type(trajectory) is int and trajectory > 0 else 1}"
+        lineage_state = research.get("lineages", {}).get(current_lineage, {})
+        record_ids: set[str] = {
+            value
+            for value in (
+                lineage_state.get("gateway_record_ids", [])
+                if isinstance(lineage_state, Mapping)
+                else []
+            )
+            if isinstance(value, str)
+        }
+        shared = _shared_research(self.campaign_root)
+        record_ids.update(
+            value
+            for value in shared.get("gateway_record_ids", [])
+            if isinstance(value, str)
+        )
+        record_ids.update(
+            value for value in extra_record_ids if isinstance(value, str) and value
+        )
+        visible_exps = _visible_experiments(self._research_state, self.campaign_root)
+        for exp in visible_exps:
+            if isinstance(exp, Mapping):
+                for gid in exp.get("gateway_record_ids") or ():
+                    if isinstance(gid, str) and gid:
+                        record_ids.add(gid)
+        return analyze_frontier_and_stagnation(store, record_ids, visible_exps)
+
+    def _wiki_results_root(self) -> Path:
+        return self.campaign_root.parent / "wiki" / "results"
+
+    def _wiki_enabled(self) -> bool:
+        return (self.workspace / "gpu-wiki").is_dir() or self._wiki_results_root().is_dir()
+
     def experiment_recording_hint(
         self, agent_result: Mapping[str, object]
     ) -> dict[str, object] | None:
         """Return one compact post-measurement reminder for enabled Experiments.
 
-        Measurements remain useful without an Experiment, so Runtime never
-        auto-generates scientific interpretation. Remind the Agent to preserve
-        observations at a decision checkpoint without requiring a reviewed
-        Experiment between related candidate trials.
+        Only prompt for concise Experiment recording after Full Evaluate
+        measurements, or emit a hardware-agnostic [PIVOT CHECK] when many probes
+        run without a Full-Evaluate improvement. Routine dev/command micro-probes
+        stay silent so the Agent does not churn through scratch notes.
         """
         if "experiments" not in self.tool_modules:
             return None
@@ -3677,16 +3827,53 @@ class SupervisorJournalService:
         ):
             # Do not recommend a citation whose Record is missing or invalid.
             return None
+
+        operation = agent_result.get("operation")
+        scope = agent_result.get("scope")
+        if not isinstance(operation, str) or scope is None:
+            try:
+                from aka.experiment.measurement_store import MeasurementReadView
+                stored = MeasurementReadView(self.measurement_root).read(record_id)
+                if not isinstance(operation, str) and isinstance(stored.get("operation"), str):
+                    operation = stored["operation"]
+                if scope is None and isinstance(stored.get("scope"), Mapping):
+                    scope = stored["scope"]
+            except Exception:
+                pass
+        scope_mode = scope.get("mode") if isinstance(scope, Mapping) else None
+        is_full_evaluate = (operation == "evaluate") and (scope_mode in {None, "full"})
+
+        if not is_full_evaluate:
+            try:
+                current = copy(self)
+                current._refresh_research_state()
+                frontier = current._frontier_and_stagnation(extra_record_ids=(record_id,))
+            except Exception:
+                return None
+            probes_since = int(frontier.get("probes_since_fe_improve") or 0)
+            if probes_since < STAGNATION_PROBE_THRESHOLD:
+                return None
+            return {
+                "operation": "pivot-check",
+                "gateway_record_ids": [record_id],
+                "instruction": (
+                    f"[PIVOT CHECK] {probes_since} measurements have run since the last "
+                    "Full-Evaluate frontier improvement. Before further local parameter tuning, "
+                    "check untested mechanisms in the target-hardware Wiki (when enabled) or "
+                    "design a structural pivot, then verify with Full Evaluate."
+                ),
+            }
+
         hint: dict[str, object] = {
             "operation": "record-experiment",
             "gateway_record_ids": [record_id],
             "instruction": (
-                "When these results determine whether to keep or discard a candidate, select a "
-                "parameter or workload strategy, rule out a branch, or switch paths, record that "
-                "decision as an Experiment with observations, measured scope, and the next action. "
-                "Related candidate trials may continue and be recorded together. Cite the relevant "
-                "Records; do not wait for a mechanism proof or Idea closure. Not every "
-                "Evaluate or disposable probe needs an Experiment."
+                "Record a concise inline Experiment (<= 600 chars via --category "
+                "milestone|architecture|falsification --title ... --change ... --result ..., "
+                "no scratch/ draft) ONLY if this Full Evaluate establishes a new frontier "
+                "milestone, an architectural pivot, or a decisive falsification. "
+                "Related candidate trials may continue and be consolidated by revising an "
+                "existing Experiment with --id."
             ),
         }
         if "ideas" in self.tool_modules:
@@ -3838,6 +4025,29 @@ class SupervisorJournalService:
                 if visible_lineage_winners
                 else None
             ),
+        }
+        visible_exps = (
+            _visible_experiments(self._research_state, self.campaign_root)
+            if "experiments" in modules
+            else []
+        )
+        frontier_info = analyze_frontier_and_stagnation(
+            store, visible_record_ids, visible_exps
+        )
+        wiki_cov = collect_wiki_coverage(
+            self.workspace,
+            self.campaign_root,
+            self._wiki_results_root(),
+        )
+        board["progress_digest"] = {
+            "jumps": frontier_info["jumps"],
+            "key_findings": select_key_findings(visible_exps) if "experiments" in modules else [],
+            "wiki_coverage": wiki_cov,
+            "dev_since_fe_improve": frontier_info["dev_since_fe_improve"],
+            "eval_since_fe_improve": frontier_info["eval_since_fe_improve"],
+            "probes_since_fe_improve": frontier_info["probes_since_fe_improve"],
+            "records_since_fe_improve": frontier_info["records_since_fe_improve"],
+            "max_unimproved_records": self.max_unimproved_records,
         }
         board = _git_reachable_projection(board, commit_reachable)
         publish_pinned_if_changed(
@@ -4340,8 +4550,6 @@ class SupervisorJournalService:
                 lock, users = self._claim_locks.get(key, (threading.Lock(), 0))
                 self._claim_locks[key] = (lock, users + 1)
                 locks.append(lock)
-        if operation == "idea_prioritize":
-            locks.append(self._projection_lock)
         acquired = []
         try:
             for lock in locks:
@@ -4378,14 +4586,12 @@ class SupervisorJournalService:
             "idea_update": "request",
             "experiment_record": "request",
             "kernel_submit": "request",
-            "idea_prioritize": "request",
         }
         if operation not in fields:
             raise ValueError(f"unsupported Runtime research/report operation: {operation}")
         self._refresh_research_state()
         journal = self._research_state
-        module = ("ideas" if operation in {"idea_update",
-                                                  "idea_prioritize"}
+        module = ("ideas" if operation == "idea_update"
                   else "experiments" if operation == "experiment_record"
                   else None)
         if module is not None and not _module_enabled(journal, module):
@@ -4447,58 +4653,6 @@ class SupervisorJournalService:
                 raise
             self._finish_claim_audit(audit_id, status="archived", result=final)
             return final
-        if operation == "idea_prioritize":
-            body = request.get("request")
-            audit_id = self._begin_claim_audit("idea_priority", body)
-            try:
-                if not isinstance(body, Mapping):
-                    raise ValueError("idea_prioritize requires a request object")
-                require_fields(dict(body), {"idea_id", "reason"}, optional={"before_idea_id", "after_idea_id"},
-                               label="Idea priority")
-                self._sync_research()
-                idea_id = _text(body.get("idea_id"), "Idea ID")
-                current = self.research.read().get("ideas", {}).get(idea_id)
-                if isinstance(current, Mapping) and current.get("access") == "peer_read_only":
-                    raise AgentRequestError(
-                        "A shared peer Idea is not part of the local work queue.",
-                        code="shared_idea_read_only",
-                        idea_id=idea_id,
-                        next_action=(
-                            "Keep peer ordering in the Shared idea pool. To prioritize execution, "
-                            "synthesize compatible peer ideas into a local Idea, cite their IDs, "
-                            "and reorder that local identity."
-                        ),
-                    )
-                state = self.research.prioritize(
-                    idea_id,
-                    before_idea_id=(
-                        _text(body["before_idea_id"], "before_idea_id")
-                        if body.get("before_idea_id") is not None else None
-                    ),
-                    after_idea_id=(
-                        _text(body["after_idea_id"], "after_idea_id")
-                        if body.get("after_idea_id") is not None else None
-                    ),
-                    reason=_text(body.get("reason"), "Idea priority reason"),
-                    origin=self.origin,
-                )
-                final = self._publish_after_mutation(
-                    {"status": "recorded", "queue": state["queue"]},
-                    idea_ids=None,
-                )
-            except Exception as error:
-                self._finish_claim_audit(
-                    audit_id,
-                    status=(
-                        "rejected"
-                        if isinstance(error, (AgentRequestError, ValueError)) else
-                        "runtime_error"
-                    ),
-                    error=error,
-                )
-                raise
-            self._finish_claim_audit(audit_id, status="archived", result=final)
-            return final
         if operation == "experiment_record":
             body = request.get("request")
             audit_id = self._begin_claim_audit("experiment", body)
@@ -4506,6 +4660,40 @@ class SupervisorJournalService:
                 if not isinstance(body, Mapping):
                     raise ValueError("experiment_record requires a request object")
                 body = dict(body)
+                cited_ids = body.get("gateway_record_ids")
+                extra_gids = (
+                    [g for g in cited_ids if isinstance(g, str)]
+                    if isinstance(cited_ids, list)
+                    else []
+                )
+                frontier_info = self._frontier_and_stagnation(extra_record_ids=extra_gids)
+                if body.get("experiment_id") is None:
+                    is_passing_fe_milestone = (
+                        body.get("category") == "milestone"
+                        and bool(set(extra_gids) & frontier_info["passing_fe_ids"])
+                    )
+                    recs_since = int(frontier_info["records_since_fe_improve"])
+                    if (
+                        not is_passing_fe_milestone
+                        and recs_since >= self.max_unimproved_records
+                    ):
+                        raise AgentRequestError(
+                            f"Experiment budget reached: {recs_since}/{self.max_unimproved_records} "
+                            "new Experiments recorded since the last Full-Evaluate frontier improvement.",
+                            code="record_budget_reached",
+                            next_action=(
+                                "Do not create another micro-probe Experiment. Either revise an existing "
+                                "Experiment in place with --id <experiment_id>, or pivot to an untested "
+                                "target-hardware Wiki mechanism / structural redesign and achieve a passing "
+                                "Full-Evaluate improvement first."
+                            ),
+                        )
+                wiki_enabled = self._wiki_enabled()
+                verified_wids = (
+                    verified_wiki_query_ids(self._wiki_results_root())
+                    if wiki_enabled
+                    else frozenset()
+                )
                 result = record_experiment(
                     self._research_state,
                     self.campaign_root,
@@ -4524,7 +4712,22 @@ class SupervisorJournalService:
                         self._review_claim_before_mutation
                         if self.claim_reviewer is not None or not self.claim_review_enabled else None
                     ),
+                    wiki_enabled=wiki_enabled,
+                    verified_wiki_ids=verified_wids,
                 )
+                probes_since = int(frontier_info.get("probes_since_fe_improve") or 0)
+                if probes_since >= STAGNATION_PROBE_THRESHOLD:
+                    pivot_msg = (
+                        f"[PIVOT CHECK] {probes_since} measurements have run since the last "
+                        "Full-Evaluate improvement. Check untested mechanisms in the target-hardware "
+                        "Wiki (when enabled) or pivot structurally before more local tuning."
+                    )
+                    existing_adv = result.get("advisory")
+                    result["advisory"] = (
+                        f"{existing_adv} {pivot_msg}"
+                        if isinstance(existing_adv, str) and existing_adv
+                        else pivot_msg
+                    )
                 experiment_id = str(result["experiment_id"])
                 library_version = self._observe_experiment(experiment_id)
                 observed = self.research.read().get("experiments", {}).get(

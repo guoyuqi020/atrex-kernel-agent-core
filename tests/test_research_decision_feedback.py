@@ -118,9 +118,15 @@ def test_related_trials_archive_together_without_forcing_revise(tmp_path, module
         assert MeasurementStore(service.measurement_root).read(record_id)["gateway_record_id"] == record_id
     if started:
         assert service.research.read()["ideas"][started["idea_id"]] == idea_before
-    # Another trial remains usable without first revising the partial Experiment or Idea.
+    # Another routine dev probe remains usable without nagging for an Experiment,
+    # while a full Evaluate returns the concise recording hint.
     next_record = measured_trial(service, 3)
-    hint = service.experiment_recording_hint({"gateway_record_id": next_record})
+    assert service.experiment_recording_hint({"gateway_record_id": next_record}) is None
+    hint = service.experiment_recording_hint({
+        "gateway_record_id": next_record,
+        "operation": "evaluate",
+        "status": "completed",
+    })
     assert hint["gateway_record_ids"] == [next_record]
     assert "Related candidate trials may continue" in hint["instruction"]
     assert "before launching another candidate" not in hint["instruction"]

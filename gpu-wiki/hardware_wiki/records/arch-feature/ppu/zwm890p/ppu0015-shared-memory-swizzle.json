@@ -1,0 +1,44 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.arch-feature.ppu0015-shared-memory-swizzle",
+ "type": "arch-feature",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "feature": "ppu0015-shared-memory-swizzle",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "what": "PPU0015 shared memory has 32 banks organized into four groups with a 1024-byte continuous address-mapping span per group; requests mapping to one group can serialize.",
+  "why_it_matters": "Pairing AIU .swzl bulk loads with ppu.ldmatrix.swzl avoids bank/group serialization without manual software XOR addressing.",
+  "parameters": {
+   "banks": 32,
+   "bank_groups": 4,
+   "continuous_group_span_bytes": 1024
+  },
+  "related_instructions": [
+   "ppu.cp.async.aiu.bulk.tensor",
+   "ppu.ldmatrix.swzl"
+  ]
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "PPU0015 bottleneck interpretation",
+    "kind": "third-party-analysis",
+    "ref": "src/aka/resources/skills/ppu-acu-joint-profile/references/ppu0015_bottlenecks.md"
+   }
+  ]
+ }
+}

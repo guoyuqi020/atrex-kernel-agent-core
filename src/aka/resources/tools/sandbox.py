@@ -16,10 +16,11 @@ from pathlib import Path
 # Wire contract with the Supervisor; keep this client independent of its modules.
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_FILE_BYTES = MAX_REQUEST_BYTES - 4 * 1024
+MAX_CONCISE_TITLE_CHARS = 120
+MAX_CONCISE_CONTENT_CHARS = 600
 WIKI_KINDS = {"wiki-query": "query_nl", "wiki-search": "query_wiki", "wiki-hardware": "query_hardware"}
 REQUEST_KINDS = {
     "record-idea": "idea_update",
-    "prioritize-idea": "idea_prioritize",
     "record-experiment": "experiment_record",
     "submit-kernel": "kernel_submit",
 }
@@ -43,10 +44,23 @@ class _ClientParser(argparse.ArgumentParser):
         raise SystemExit(2)
 
 
+def _build_inline_markdown(args: argparse.Namespace) -> str:
+    parts: list[str] = []
+    if getattr(args, "summary", None):
+        parts.append(args.summary.strip())
+    if getattr(args, "change", None):
+        parts.append(f"Change: {args.change.strip()}")
+    if getattr(args, "result", None):
+        parts.append(f"Result: {args.result.strip()}")
+    if getattr(args, "next_action", None):
+        parts.append(f"Next: {args.next_action.strip()}")
+    return "\n".join(part for part in parts if part)
+
+
 def journal_request(kind: str, argv: list[str]) -> dict:
-    parser = _ClientParser(allow_abbrev=False, description="Runtime research and submission mutations; use the installed Research or submit-kernel Skill for examples")
+    parser = _ClientParser(allow_abbrev=False, description="Runtime research and submission mutations; use inline concise flags (<=600 chars) rather than writing scratch/ draft files")
     parser.add_argument("--kind", choices=[kind], required=True)
-    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs = parser.add_mutually_exclusive_group(required=False)
     inputs.add_argument(
         "--request-file",
         help=(
@@ -55,21 +69,42 @@ def journal_request(kind: str, argv: list[str]) -> dict:
         ),
     )
     if kind in {"record-idea", "record-experiment"}:
-        inputs.add_argument("--document", help="Editable Markdown file; publishes an immutable version")
-        parser.add_argument("--id", help=("Existing Experiment ID for a correction or association update; omit for a new trial"
+        inputs.add_argument("--document", help="Markdown file (prefer inline --title/--change/--result instead of scratch/ drafts)")
+        parser.add_argument("--id", help=("Existing Experiment ID to revise in place; omit for a new milestone/finding"
                                              if kind == "record-experiment" else "Your existing Idea ID; omit to create"))
-        parser.add_argument("--name", help="Title; new: first heading or filename; revision: preserve unless explicitly set")
+        parser.add_argument("--name", "--title", dest="name", help=f"Concise title (<= {MAX_CONCISE_TITLE_CHARS} chars)")
+        parser.add_argument("--summary", help=f"Inline concise summary (total content <= {MAX_CONCISE_CONTENT_CHARS} chars)")
+        parser.add_argument("--change", help="Inline concrete change or probe tried")
+        parser.add_argument("--result", help="Inline measured outcome / numbers")
+        parser.add_argument("--next", dest="next_action", help="Inline optional next step")
         parser.add_argument("--gateway-record-id", action="append", default=None)
         if kind == "record-idea":
             inputs.add_argument("--directory", help="Idea document directory: proposal.md required; spec.md/design.md/tasks.md optional")
             parser.add_argument("--base-revision", type=int, help="Version edited; reject if the Idea has changed")
             parser.add_argument("--status", choices=("open", "paused", "closed"))
         else:
+            parser.add_argument("--category", choices=("architecture", "milestone", "falsification"),
+                                help="Record type: architecture pivot, passing Full-Evaluate milestone, or decisive falsification")
+            parser.add_argument("--neg-scope", choices=("attempt_only", "capability_absent"),
+                                help="For falsification: attempt_only (default) or capability_absent (requires gateway_record_id + wiki_query_id when Wiki enabled)")
+            parser.add_argument("--wiki-query-id", action="append", default=None,
+                                help="Real Wiki query ID supporting a capability_absent claim")
             parser.add_argument("--idea-id", help="Visible Idea ID; use none to detach")
     args = parser.parse_args(argv)
     try:
         document = getattr(args, "document", None)
         directory = getattr(args, "directory", None)
+        inline_text = _build_inline_markdown(args) if kind in {"record-idea", "record-experiment"} else ""
+        has_inline = bool(inline_text)
+        has_file = bool(document or directory or args.request_file)
+        if has_inline and has_file:
+            raise ValueError("Do not combine inline --summary/--change/--result/--next with --request-file/--document/--directory")
+        if not has_inline and not has_file:
+            if kind in {"record-idea", "record-experiment"} and args.id:
+                pass  # metadata-only revision allowed
+            else:
+                raise ValueError("Provide inline --title with --summary/--change/--result, or --request-file")
+
         documents = None
         if directory:
             root = Path(directory)
@@ -89,24 +124,48 @@ def journal_request(kind: str, argv: list[str]) -> dict:
             if "proposal.md" not in documents:
                 raise ValueError("Idea directory requires proposal.md")
             raw = json.dumps(documents).encode()
-        else:
+        elif document or args.request_file:
             with Path(document or args.request_file).open("rb") as source:
                 raw = source.read(MAX_REQUEST_FILE_BYTES + 1)
+        else:
+            raw = inline_text.encode("utf-8")
         if len(raw) > MAX_REQUEST_FILE_BYTES:
             raise ValueError(
                 f"request file exceeds {MAX_REQUEST_FILE_BYTES} bytes "
                 "(2 MiB minus 4 KiB reserved for the request envelope). "
                 "Shorten request text or lists before retrying; no request was sent"
             )
-        if document or directory:
-            content = documents["proposal.md"] if directory else raw.decode("utf-8")
-            value = {"documents": documents} if directory else {"content": content}
-            # A revision may use any scratch filename. Preserve its stored title
-            # unless explicitly renamed instead of inferring it from that path.
+        if has_inline or document or directory or (kind in {"record-idea", "record-experiment"} and args.id and not args.request_file):
+            if directory:
+                content = documents["proposal.md"]
+                value = {"documents": documents}
+            elif document:
+                content = raw.decode("utf-8")
+                value = {"content": content}
+            elif has_inline:
+                content = inline_text
+                value = {"content": content}
+            else:
+                content = ""
+                value = {}
+            if kind == "record-experiment" and content and len(content) > MAX_CONCISE_CONTENT_CHARS:
+                raise ValueError(
+                    f"record_too_long ({len(content)}/{MAX_CONCISE_CONTENT_CHARS} chars): "
+                    "compress to concrete change + measured numbers + gateway_record_id"
+                )
             if args.name or not args.id:
-                value["name"] = args.name or next(
+                inferred = args.name or next(
                     (line.lstrip("# ").strip() for line in content.splitlines()
-                     if line.startswith("# ")), Path(document or directory).stem)
+                     if line.startswith("# ")),
+                    Path(document or directory).stem if (document or directory) else "",
+                )
+                if not inferred:
+                    raise ValueError("Provide --title/--name for a new record")
+                if kind == "record-experiment" and len(inferred) > MAX_CONCISE_TITLE_CHARS:
+                    raise ValueError(
+                        f"title_too_long ({len(inferred)}/{MAX_CONCISE_TITLE_CHARS} chars): keep title to one concise line"
+                    )
+                value["name"] = inferred
             if getattr(args, "base_revision", None) is not None:
                 value["base_revision"] = args.base_revision
             if args.id:
@@ -117,9 +176,18 @@ def journal_request(kind: str, argv: list[str]) -> dict:
                 value["status"] = args.status
             if getattr(args, "idea_id", None):
                 value["idea_id"] = None if args.idea_id == "none" else args.idea_id
+            if getattr(args, "category", None):
+                value["category"] = args.category
+            if getattr(args, "neg_scope", None):
+                value["neg_scope"] = args.neg_scope
+            if getattr(args, "wiki_query_id", None) is not None:
+                value["wiki_query_ids"] = args.wiki_query_id
         else:
-            if any(getattr(args, field, None) for field in ("id", "name", "gateway_record_id", "status", "idea_id", "base_revision")):
-                raise ValueError("Document metadata flags require --document or --directory; put JSON fields in --request-file")
+            if any(getattr(args, field, None) for field in (
+                "id", "name", "gateway_record_id", "status", "idea_id", "base_revision",
+                "category", "neg_scope", "wiki_query_id",
+            )):
+                raise ValueError("Metadata flags require inline --summary/--change/--result or --document/--directory; put JSON fields in --request-file")
             value = json.loads(raw)
         if not isinstance(value, dict):
             raise ValueError("request file must contain one JSON object")

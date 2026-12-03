@@ -14,11 +14,8 @@ from copy import deepcopy
 JOURNAL_TOOLS = {
     "idea_update": "record-idea", "experiment_record": "record-experiment",
     "kernel_submit": "submit-kernel",
-    "idea_prioritize": "prioritize-idea",
 }
-IDEA_TOOLS = {
-    "idea_update", "idea_prioritize",
-}
+IDEA_TOOLS = {"idea_update"}
 EXPERIMENT_TOOLS = {"experiment_record"}
 
 
@@ -89,7 +86,17 @@ def journal_schema(operation, body, *, research_records=False, ideas_enabled=Non
         usage["anyOf"] = [{"required": ["wiki_id"]}, {"required": ["cite"]}]
         fields = set() if body.get("experiment_id") else set(EXPERIMENT_FIELDS)
         properties = {key: _text() for key in EXPERIMENT_FIELDS | EXPERIMENT_OPTIONAL_FIELDS}
-        properties["content"] = {"type": "string", "minLength": 1}
+        properties["content"] = {"type": "string", "minLength": 1, "maxLength": 600}
+        properties["category"] = {
+            "type": "string",
+            "enum": ["architecture", "milestone", "falsification"],
+            "description": "Concise finding category: architecture pivot, passing Full-Evaluate milestone, or decisive falsification.",
+        }
+        properties["neg_scope"] = {
+            "type": "string",
+            "enum": ["attempt_only", "capability_absent"],
+            "description": "For falsification: attempt_only (default) or capability_absent (requires gateway_record_id and, when Wiki is enabled, a real wiki_query_id).",
+        }
         properties["implementation"]["description"] = (
             "Concrete implementation, probe, or test method and its difference from prior attempts. "
             "Omission on revision preserves the previous value."
@@ -139,15 +146,6 @@ def journal_schema(operation, body, *, research_records=False, ideas_enabled=Non
                           wiki_query_ids={"type": "array", "maxItems": 64, "items": query_id},
                           wiki_usage_status={"type": "string", "enum": sorted(WIKI_USAGE_STATUSES)})
         return _object(properties, fields)
-    if operation == "idea_prioritize":
-        schema = _object({
-            "idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
-            "before_idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
-            "after_idea_id": {"type": "string", "pattern": "^idea_[0-9a-f]{32}$"},
-            "reason": _text(),
-        }, {"idea_id", "reason"})
-        schema["not"] = {"required": ["before_idea_id", "after_idea_id"]}
-        return schema
     if operation == "idea_update":
         properties = {
             "documents": {"type": "object", "required": ["proposal.md"], "additionalProperties": False,

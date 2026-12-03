@@ -2,7 +2,7 @@
  "schema": "hw-1.0",
  "generated_by": "build_index.py",
  "builder_version": "1",
- "count": 30,
+ "count": 37,
  "records": [
   {
    "id": "amd.cdna3.spec-sheet.mi300x",
@@ -520,6 +520,142 @@
    "product": null,
    "compute_capability": "9.0",
    "sm_arch": "sm_90",
+   "mnemonic": null,
+   "feature": null,
+   "available_sm_arch": [],
+   "available_products": [],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.arch-feature.aiu-bulk-tensor-copy",
+   "type": "arch-feature",
+   "status": "current",
+   "path": "records/arch-feature/ppu/zwm890p/aiu-bulk-tensor-copy.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": null,
+   "feature": "aiu-bulk-tensor-copy",
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.arch-feature.ppu0015-shared-memory-swizzle",
+   "type": "arch-feature",
+   "status": "current",
+   "path": "records/arch-feature/ppu/zwm890p/ppu0015-shared-memory-swizzle.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": null,
+   "feature": "ppu0015-shared-memory-swizzle",
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.arch-feature.ppu0015-tensor-cell-mma",
+   "type": "arch-feature",
+   "status": "current",
+   "path": "records/arch-feature/ppu/zwm890p/ppu0015-tensor-cell-mma.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": null,
+   "feature": "ppu0015-tensor-cell-mma",
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.instruction.ppu-cp-async-aiu-bulk-tensor",
+   "type": "instruction",
+   "status": "current",
+   "path": "records/instruction/ppu/zwm890p/ppu-cp-async-aiu-bulk-tensor.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": "ppu.cp.async.aiu.bulk.tensor",
+   "feature": null,
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.instruction.ppu-ldmatrix-swzl",
+   "type": "instruction",
+   "status": "current",
+   "path": "records/instruction/ppu/zwm890p/ppu-ldmatrix-swzl.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": "ppu.ldmatrix.swzl",
+   "feature": null,
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.instruction.ppu-mma-sync-m16n16k32",
+   "type": "instruction",
+   "status": "current",
+   "path": "records/instruction/ppu/zwm890p/ppu-mma-sync-m16n16k32.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": null,
+   "compute_capability": null,
+   "sm_arch": "sm_89",
+   "mnemonic": "ppu.mma.sync.aligned.m16n16k32",
+   "feature": null,
+   "available_sm_arch": [
+    "sm_89"
+   ],
+   "available_products": [
+    "zwm890p"
+   ],
+   "evidence_class": "architecture-analysis"
+  },
+  {
+   "id": "ppu.zwm890p.spec-sheet.zwm890p",
+   "type": "spec-sheet",
+   "status": "current",
+   "path": "records/spec-sheet/ppu/zwm890p/zwm890p.json",
+   "vendor": "ppu",
+   "arch": "zwm890p",
+   "product": "zwm890p",
+   "compute_capability": null,
+   "sm_arch": "sm_89",
    "mnemonic": null,
    "feature": null,
    "available_sm_arch": [],

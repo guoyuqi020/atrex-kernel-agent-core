@@ -54,7 +54,7 @@ HARDWARE_IDENTITIES = {
     # not NVIDIA silicon: giving it a distinct vendor/arch stops an Ada spec sheet from
     # ever being served as this product's numbers. The line ships one public part, so
     # the product name doubles as the architecture address.
-    "zwm890p": {"vendor": "ppu", "arch": "zwm890p", "recorded": False},
+    "zwm890p": {"vendor": "ppu", "arch": "zwm890p", "recorded": True},
 }
 
 PRODUCT_ARCH = {name: row["arch"] for name, row in HARDWARE_IDENTITIES.items()}

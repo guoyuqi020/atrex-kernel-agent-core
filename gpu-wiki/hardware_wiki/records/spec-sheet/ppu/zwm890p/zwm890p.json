@@ -1,0 +1,40 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.spec-sheet.zwm890p",
+ "type": "spec-sheet",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": "zwm890p",
+  "sm_arch": "sm_89",
+  "compute_capability": null
+ },
+ "facts": {
+  "summary": "T-Head PPU ZW-M890P (ppu0015) hardware summary. Runtime reports a CUDA-compatibility sm_89 identifier, but silicon, Tensor Cell (tc02) MMA shapes, and AIU asynchronous copy primitives are PPU-native rather than NVIDIA Ada.",
+  "peak_compute": [],
+  "compute_units": {
+   "sm_count": 39,
+   "provenance": "architecture-analysis"
+  },
+  "memory": {
+   "provenance": "architecture-analysis"
+  },
+  "usage_notes": [
+   "Runtime reports sm_89 for CUDA-source compatibility; do not assume NVIDIA Ada TMA/MMA instruction availability or peak tables.",
+   "tc02 Tensor Cell adds FP8 (e4m3/e5m2, up to 2x FP16 relative throughput) and MXFP4 (e2m1, up to 4x FP16 relative throughput); consult ppu.cp.async.aiu.bulk.tensor, ppu.ldmatrix.swzl, and ppu.mma.sync.aligned.m16n16k32.",
+   "Shared memory has 32 banks organized into four groups with a 1024-byte continuous address-mapping span per group.",
+   "Public guides do not publish absolute peak TFLOPS or HBM bandwidth; measure ceilings on the deployed device via env/dev microbenchmarks or ACU pct_of_peak_sustained."
+  ]
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "PPU0015 bottleneck interpretation and ZW-M890P kernel wiki",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}

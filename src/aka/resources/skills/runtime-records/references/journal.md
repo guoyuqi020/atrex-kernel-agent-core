@@ -18,29 +18,33 @@ omitting `documents` preserves it. `content` edits just the proposal of a direct
 Optional `base_revision` rejects edits based on a different current revision.
 
 Use `idea_id` to revise. Optional `status` is `open`, `paused` or `closed`.
-Optional ordering uses `prioritize-idea` with `idea_id`, `reason`, and at most one of
-`before_idea_id` or `after_idea_id`; ordering never gates work:
-
-```bash
-python3 tools/sandbox.py --kind prioritize-idea --request-file scratch/priority.json
-```
 
 ## Experiments
 
+Prefer inline CLI flags (`--category`, `--title`, `--change`, `--result`, `--next`,
+`--gateway-record-id`, `--neg-scope`, `--wiki-query-id`) without writing draft files to `scratch/`.
+Content is capped at 600 characters and title at 120 characters. When using `--request-file`, the
+equivalent JSON shape is:
+
 ```json
-{"name":"Reuse-preserving split trial","content":"# Trial\n\nWhat changed, what happened, and what remains uncertain.","gateway_record_ids":[]}
+{"category":"milestone","name":"Reuse-preserving split trial","content":"Change: split-K reuse.\nResult: Full Eval 310 us (-18%).\nNext: test async double buffer.","gateway_record_ids":[]}
 ```
 
-Omit `experiment_id` for the normal operation: recording a new attempt. There is no completion state.
-Use an existing ID only for a correction or association update, as described below.
+Omit `experiment_id` to create a new high-signal record (`architecture`, `milestone`, or
+`falsification`; Runtime caps new records at 3 between Full-Evaluate frontier improvements). Use an
+existing `experiment_id` (`--id`) to revise or consolidate ongoing trials on the same line.
 <!-- ideas:start -->
-Optional `idea_id` links any visible Idea; use null (or `--idea-id none` with `--document`)
+Optional `idea_id` links any visible Idea; use null (or `--idea-id none`)
 to detach. Omission preserves the association. Linking does not transfer ownership.
 <!-- ideas:end -->
 
 Optional fields:
+- `category`: `architecture`, `milestone`, or `falsification`.
+- `neg_scope`: `attempt_only` (default for `falsification`) or `capability_absent` (requires a real
+  `gateway_record_id` and, when Wiki is enabled, a verified `wiki_query_id`; otherwise downgraded to
+  `attempt_only`).
 - `references`: workspace-relative files/directories frozen as attachments with this version.
-- `implementation`, `intent`, `interpretation`: structured prose when useful; Markdown is sufficient.
+- `implementation`, `intent`, `interpretation`: structured prose when useful; inline fields are sufficient.
 - `next_step`: optional historical context, `{ "action": "...", "reason": "..." }`, or null to clear. Do not fill this merely to complete a record.
 - `expectations`: `{scope, prediction, observation, assessment}` rows; assessment is
   `met`, `missed` or `unresolved`. Observations and explanations are distinct.
@@ -70,25 +74,22 @@ Saving does not change the scratch draft, Agent Git or Session. No automatic dra
 <!-- experiments:start -->
 ## Correct an Experiment
 
-Corrections are for inaccurate text, wrong evidence links, or results already obtained but omitted.
-A new trial after changing implementation, parameters or test method gets a new Experiment instead.
-If later evidence changes an earlier interpretation, record that evidence in the new attempt and
-cite the earlier one. Do not rewrite every historical note to match today's explanation.
+Revise an existing Experiment in place (`--id EXPERIMENT_ID`) to correct text/evidence links or to
+consolidate follow-up trials on the same branch before a new Full-Evaluate frontier improvement.
 <!-- ideas:start -->
 Maintain the current synthesis in the Idea's `design.md`. Associating an unlinked attempt later
 only changes its association; its body need not change.
 <!-- ideas:end -->
 
-For a text correction, follow the index to the latest version, read its Markdown and metadata,
-copy the Markdown into scratch, correct it, then save:
+Update inline without creating a `scratch/` draft:
 
 ```bash
-python3 tools/sandbox.py --kind record-experiment --id EXPERIMENT_ID --document scratch/corrected.md
+python3 tools/sandbox.py --kind record-experiment --id EXPERIMENT_ID \
+  --result "Updated Full Evaluate: 295 us across all shapes" \
+  --gateway-record-id gateway-...
 ```
 
-The title, evidence and association are preserved when omitted. Explicit evidence lists replace
-current links; include all links that should remain. Old versions are retained. Only owners revise.
-For an association-only or evidence-only correction, a JSON request can contain just the existing
-`experiment_id` and the fields to change; omitted `content` remains untouched. Do not rely on the
-original scratch filename, and reconcile newer revisions before saving.
+The title, category, evidence and association are preserved when omitted. Explicit evidence lists
+replace current links; include all links that should remain. Old versions are retained. Only owners
+revise.
 <!-- experiments:end -->

@@ -1,0 +1,509 @@
+"""Tests for concise experiment recording, prioritize-idea removal, false-negative guard,
+and hardware-agnostic PROGRESS.md digest.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from aka.contracts.runtime_tools import runtime_tools
+from aka.experiment.measurement_store import MeasurementStore
+from aka.resources.tools import sandbox as sandbox_cli
+from aka.task.source.formats import Artifact
+from aka.task.source.formats.source_tree import default_tree
+from aka.workflow.light.host.errors import AgentRequestError
+from aka.workflow.light.host.journal import SupervisorJournalService
+from aka.workflow.light.host.progress_digest import (
+    MAX_CONCISE_CONTENT_CHARS,
+    MAX_CONCISE_TITLE_CHARS,
+    MAX_DIGEST_BYTES,
+    STAGNATION_PROBE_THRESHOLD,
+    collect_wiki_coverage,
+    render_progress_digest,
+)
+from aka.workflow.light.research.store import ResearchStore
+from aka.workflow.light.support.paths import initialize_campaign_root
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GPU_WIKI_ROOT = REPO_ROOT / "gpu-wiki"
+
+
+def _make_service(
+    tmp_path: Path,
+    *,
+    modules: tuple[str, ...] = ("ideas", "experiments"),
+    platform: str | None = None,
+    arch: str | None = None,
+    with_wiki_symlink: bool = False,
+) -> SupervisorJournalService:
+    root = tmp_path / "campaign"
+    policy, _ = default_tree({"kernel.py": b"def kernel(): return None\n"})
+    initialize_campaign_root(
+        root,
+        name="concise-memory-test",
+        launch_composition={
+            "lock_version": 2,
+            "profile": "test",
+            "variables_digest": "test",
+            "core_version": "test",
+            "core_digest": "test",
+            "tokens": [],
+            "entries": [],
+        },
+        source={"file_system": "source_tree", "contract": policy},
+    )
+    if platform or arch:
+        manifest_path = root / "campaign.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["runtime_configuration"] = {"platform": platform, "arch": arch, "dsl": "cuda"}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    lineage = root / "lineages" / "t0001"
+    workspace = lineage / "agent-workspace"
+    workspace.mkdir(parents=True)
+    (workspace / "kernel.py").write_text("def kernel(): return None\n", encoding="utf-8")
+    if with_wiki_symlink and GPU_WIKI_ROOT.is_dir():
+        (workspace / "gpu-wiki").symlink_to(GPU_WIKI_ROOT)
+    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=workspace, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=workspace, check=True)
+    subprocess.run(["git", "add", "kernel.py"], cwd=workspace, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=workspace, check=True)
+    return SupervisorJournalService(
+        workspace=workspace,
+        campaign_root=lineage,
+        evidence_root=lineage / "runtime-audit",
+        research_root=lineage / "research",
+        measurement_root=root / "measurements",
+        tool_modules=modules,
+        claim_review_enabled=False,
+    )
+
+
+def _record_dev_probe(service: SupervisorJournalService, idx: int) -> str:
+    store = MeasurementStore(service.measurement_root)
+    source = f"def kernel(): return {idx}\n".encode()
+    commit = f"{idx:040x}"
+    kernel = store.kernel(source, commit)
+    with store.reserve(
+        {
+            "operation": "dev",
+            "options": {"command": ["python3", "probe.py"]},
+            "inputs": {"kernel.py": Artifact(source).digest},
+            "trial": idx,
+        },
+        {"candidate": kernel},
+        request_id=f"dev-{idx}",
+    ) as task:
+        rec = task.finish({"exit_code": 0, "stdout": f"probe {idx}\n", "stderr": ""}, cacheable=False)
+    service.observe_measurement(rec["response"]["agent_result"])
+    return rec["gateway_record_id"]
+
+
+def _workspace_head_commit(service: SupervisorJournalService) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=service.workspace,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _record_full_eval(
+    service: SupervisorJournalService,
+    idx: int,
+    latency_us: float,
+    *,
+    correct: bool = True,
+) -> str:
+    store = MeasurementStore(service.measurement_root)
+    source = f"def kernel(): return {idx}  # {latency_us}\n".encode()
+    (service.workspace / "kernel.py").write_bytes(source)
+    subprocess.run(["git", "add", "kernel.py"], cwd=service.workspace, check=True)
+    subprocess.run(["git", "commit", "-qm", f"eval-{idx}"], cwd=service.workspace, check=True)
+    commit = _workspace_head_commit(service)
+    kernel = store.kernel(source, commit)
+    sample = {
+        "all_pass": correct,
+        "correct": correct,
+        "mode": "full",
+        "latency_us_by_shape": {"0": latency_us},
+        "latency_us_geomean": latency_us,
+    }
+    with store.reserve(
+        {
+            "operation": "evaluate",
+            "options": {
+                "command": ["python3", "test_kernel.py"],
+                "evaluation_mode": "full",
+                "evaluation_policy": {"mode": "full"},
+            },
+            "inputs": {"kernel.py": Artifact(source).digest},
+            "kernel_ids": {"candidate": commit},
+            "trial": idx,
+        },
+        {"candidate": kernel},
+        request_id=f"eval-{idx}",
+    ) as task:
+        rec = task.finish(
+            {
+                "exit_code": 0,
+                "stdout": json.dumps(sample) + "\n",
+                "stderr": "",
+            },
+            cacheable=True,
+        )
+    service.observe_measurement(rec["response"]["agent_result"])
+    return rec["gateway_record_id"]
+
+
+def test_prioritize_idea_removed_from_surface_while_store_replays_history(tmp_path):
+    tools = runtime_tools(
+        ("env", "evaluate"),
+        research_modules=("ideas", "experiments"),
+        submissions=True,
+        wiki=False,
+    )
+    assert "prioritize-idea" not in tools
+    assert "record-idea" in tools
+    assert "record-experiment" in tools
+    assert not hasattr(ResearchStore, "prioritize")
+
+    # CLI rejects --kind prioritize-idea
+    res = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "src/aka/resources/tools/sandbox.py"), "--kind", "prioritize-idea"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+
+    # Host rejects idea_prioritize
+    service = _make_service(tmp_path)
+    with pytest.raises(ValueError, match="unsupported Runtime research/report operation"):
+        service.execute({"operation": "idea_prioritize", "request": {"idea_ids": []}})
+
+    # ResearchStore still replays legacy idea.reordered events read-only without error
+    store = ResearchStore(tmp_path / "legacy-research")
+    store.observe_idea({"idea_id": "idea_a", "revision": 1, "name": "A", "status": "open"})
+    store.observe_idea({"idea_id": "idea_b", "revision": 1, "name": "B", "status": "open"})
+    store.append("idea.reordered", {"idea_id": "idea_b", "before_idea_id": "idea_a"}, origin={"trajectory": 1})
+    state = store.read()
+    assert state["queue"] == ["idea_b", "idea_a"]
+
+
+def test_inline_concise_record_cli_and_length_caps(tmp_path):
+    payload = sandbox_cli.journal_request(
+        "record-experiment",
+        [
+            "--kind", "record-experiment",
+            "--category", "milestone",
+            "--title", "Vectorized SMEM loader",
+            "--change", "128-bit coalesced load",
+            "--result", "Full Eval 310 us (-18%)",
+            "--next", "Test double buffering",
+            "--wiki-query-id", "wq_abc123",
+            "--gateway-record-id", "gateway-" + "1" * 32,
+        ],
+    )
+    req = payload["request"]
+    assert req["name"] == "Vectorized SMEM loader"
+    assert req["category"] == "milestone"
+    assert req["wiki_query_ids"] == ["wq_abc123"]
+    assert "Change: 128-bit coalesced load" in req["content"]
+    assert "Result: Full Eval 310 us (-18%)" in req["content"]
+    assert "Next: Test double buffering" in req["content"]
+    assert len(req["content"]) <= MAX_CONCISE_CONTENT_CHARS
+
+    # Oversized inline content rejected cleanly by CLI
+    with pytest.raises(SystemExit) as exc_cli:
+        sandbox_cli.journal_request(
+            "record-experiment",
+            [
+                "--kind", "record-experiment",
+                "--category", "architecture",
+                "--title", "Too long",
+                "--summary", "x" * (MAX_CONCISE_CONTENT_CHARS + 10),
+            ],
+        )
+    assert exc_cli.value.code == 2
+
+    # Host also enforces both title and content length caps
+    service = _make_service(tmp_path)
+    with pytest.raises(AgentRequestError) as exc_len:
+        service.execute({
+            "operation": "experiment_record",
+            "request": {"name": "Long body", "content": "a" * (MAX_CONCISE_CONTENT_CHARS + 1)},
+        })
+    assert exc_len.value.response["error"]["code"] == "record_too_long"
+
+    with pytest.raises(AgentRequestError) as exc_title:
+        service.execute({
+            "operation": "experiment_record",
+            "request": {"name": "t" * (MAX_CONCISE_TITLE_CHARS + 1), "content": "Short body."},
+        })
+    assert exc_title.value.response["error"]["code"] == "title_too_long"
+
+
+def test_unimproved_record_budget_cap_revision_and_fe_reset(tmp_path):
+    service = _make_service(tmp_path, modules=("experiments",))
+    g1 = _record_dev_probe(service, 1)
+    first_id = None
+    for idx in range(3):
+        res = service.execute({
+            "operation": "experiment_record",
+            "request": {
+                "category": "architecture",
+                "name": f"Attempt {idx + 1}",
+                "content": f"Tried layout variant {idx + 1}.",
+                "gateway_record_ids": [g1],
+            },
+        })
+        assert res["status"] == "recorded"
+        if first_id is None:
+            first_id = res["experiment_id"]
+
+    # 4th new unimproved record is blocked with record_budget_reached
+    with pytest.raises(AgentRequestError) as exc_cap:
+        service.execute({
+            "operation": "experiment_record",
+            "request": {
+                "category": "architecture",
+                "name": "Attempt 4 should fail",
+                "content": "Another micro probe.",
+                "gateway_record_ids": [g1],
+            },
+        })
+    assert exc_cap.value.response["error"]["code"] == "record_budget_reached"
+
+    # Revising an existing record in place with --id still works
+    revised = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "experiment_id": first_id,
+            "content": "Consolidated attempt 1 + 4 findings.",
+        },
+    })
+    assert revised["status"] == "updated"
+    assert revised["revision"] == 2
+
+    # A passing Full-Evaluate improvement resets the unimproved record counter
+    time.sleep(0.02)
+    fe1 = _record_full_eval(service, 10, 320.0, correct=True)
+    ms = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "milestone",
+            "name": "Baseline FE 320 us",
+            "content": "Full Eval passed at 320 us.",
+            "gateway_record_ids": [fe1],
+        },
+    })
+    assert ms["status"] == "recorded"
+
+    # New record after the FE improvement is allowed again
+    after_fe = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "architecture",
+            "name": "Post-FE next step",
+            "content": "Testing next pipeline stage after FE jump.",
+        },
+    })
+    assert after_fe["status"] == "recorded"
+
+
+def test_falsification_neg_scope_guard_downgrades_unverified_capability_claims(tmp_path):
+    service = _make_service(tmp_path, modules=("experiments",), with_wiki_symlink=True)
+    gw_id = _record_dev_probe(service, 1)
+
+    # 1. falsification defaults to attempt_only
+    default_rec = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "falsification",
+            "name": "Padded tile regressed",
+            "content": "Padding dropped active blocks.",
+            "gateway_record_ids": [gw_id],
+        },
+    })
+    assert default_rec["neg_scope"] == "attempt_only"
+    assert not default_rec.get("neg_scope_downgraded")
+
+    # 2. capability_absent without verified wiki_query_id is auto-downgraded to attempt_only
+    downgraded = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "falsification",
+            "neg_scope": "capability_absent",
+            "name": "Claimed async bulk copy unsupported",
+            "content": "Compiler rejected bare intrinsic.",
+            "gateway_record_ids": [gw_id],
+            "wiki_query_ids": ["wq_fake_not_in_results"],
+        },
+    })
+    assert downgraded["neg_scope"] == "attempt_only"
+    assert downgraded["neg_scope_downgraded"] is True
+    assert "ATTEMPT_ONLY" in downgraded["advisory"]
+
+    # 3. capability_absent WITH both real gateway_record_id and archived wiki_query_id succeeds
+    wiki_results = service.campaign_root.parent / "wiki" / "results"
+    wiki_results.mkdir(parents=True, exist_ok=True)
+    (wiki_results / "wq_real_001.json").write_text(
+        json.dumps({"query_id": "wq_real_001", "results": []}),
+        encoding="utf-8",
+    )
+    verified = service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "falsification",
+            "neg_scope": "capability_absent",
+            "name": "Verified unsupported instruction",
+            "content": "Checked Wiki alias and confirmed unsupported.",
+            "gateway_record_ids": [gw_id],
+            "wiki_query_ids": ["wq_real_001"],
+        },
+    })
+    assert verified["neg_scope"] == "capability_absent"
+    assert not verified.get("neg_scope_downgraded")
+
+
+def test_experiment_recording_hint_suppresses_routine_dev_and_fires_pivot_check(tmp_path):
+    service = _make_service(tmp_path, modules=("experiments",))
+    # First 11 routine dev probes produce no recording hint
+    last_dev = None
+    for idx in range(1, STAGNATION_PROBE_THRESHOLD):
+        last_dev = _record_dev_probe(service, idx)
+        assert service.experiment_recording_hint({"gateway_record_id": last_dev}) is None
+
+    # Full evaluate returns concise record-experiment hint
+    fe_id = _record_full_eval(service, 50, 400.0, correct=True)
+    fe_hint = service.experiment_recording_hint({"gateway_record_id": fe_id})
+    assert fe_hint is not None
+    assert fe_hint["operation"] == "record-experiment"
+    assert "<= 600 chars" in fe_hint["instruction"]
+
+    # After 12 probes without a newer FE improvement, dev probe emits hardware-agnostic PIVOT CHECK
+    time.sleep(0.02)
+    for idx in range(100, 100 + STAGNATION_PROBE_THRESHOLD):
+        last_dev = _record_dev_probe(service, idx)
+    pivot_hint = service.experiment_recording_hint({"gateway_record_id": last_dev})
+    assert pivot_hint is not None
+    assert pivot_hint["operation"] == "pivot-check"
+    assert "[PIVOT CHECK]" in pivot_hint["instruction"]
+    for forbidden in ("PPU", "ZW-M890P", "NVIDIA", "Blackwell", "Hopper"):
+        assert forbidden.casefold() not in pivot_hint["instruction"].casefold()
+
+
+@pytest.mark.skipif(not GPU_WIKI_ROOT.is_dir(), reason="gpu-wiki directory not present")
+def test_hardware_agnostic_wiki_coverage_zwm890p_and_blackwell(tmp_path):
+    # 1. ZW-M890P target: extracts PPU-native instructions dynamically from hardware_wiki
+    ws_ppu = tmp_path / "ws_ppu"
+    ws_ppu.mkdir()
+    (ws_ppu / "kernel.py").write_text(
+        "// uses ppu.ldmatrix.swzl for shared memory load\n", encoding="utf-8"
+    )
+    camp_ppu = tmp_path / "camp_ppu"
+    camp_ppu.mkdir()
+    (camp_ppu / "campaign.json").write_text(
+        json.dumps({"settings": {"platform": "ZW-M890P", "arch": "sm_89", "dsl": "cuda"}}),
+        encoding="utf-8",
+    )
+    cov_ppu = collect_wiki_coverage(ws_ppu, camp_ppu, None, wiki_root=GPU_WIKI_ROOT)
+    assert cov_ppu["target"]["vendor"] == "ppu"
+    assert cov_ppu["target"]["arch"] == "zwm890p"
+    assert "ppu.ldmatrix.swzl" in cov_ppu["observed_primitives"]
+    assert "ppu.cp.async.aiu.bulk.tensor" in cov_ppu["absent_primitives"]
+    assert "ppu.mma.sync.aligned.m16n16k32" in cov_ppu["absent_primitives"]
+    assert any(d["id"].startswith("ppu.") for d in cov_ppu["kernel_wiki_docs"])
+
+    # 2. NVIDIA B200 target: extracts Blackwell instructions dynamically from the exact same code
+    ws_nv = tmp_path / "ws_nv"
+    ws_nv.mkdir()
+    (ws_nv / "kernel.py").write_text("// baseline scalar kernel\n", encoding="utf-8")
+    camp_nv = tmp_path / "camp_nv"
+    camp_nv.mkdir()
+    (camp_nv / "campaign.json").write_text(
+        json.dumps({"settings": {"platform": "B200", "arch": "sm_100a", "dsl": "cuda"}}),
+        encoding="utf-8",
+    )
+    cov_nv = collect_wiki_coverage(ws_nv, camp_nv, None, wiki_root=GPU_WIKI_ROOT)
+    assert cov_nv["target"]["vendor"] == "nvidia"
+    assert cov_nv["target"]["arch"] == "blackwell"
+    assert len(cov_nv["absent_primitives"]) > 0
+    assert not any("ppu." in p for p in cov_nv["absent_primitives"])
+
+
+@pytest.mark.skipif(not GPU_WIKI_ROOT.is_dir(), reason="gpu-wiki directory not present")
+def test_progress_md_projects_bounded_factual_digest(tmp_path):
+    service = _make_service(
+        tmp_path,
+        modules=("experiments",),
+        platform="ZW-M890P",
+        arch="sm_89",
+        with_wiki_symlink=True,
+    )
+    fe1 = _record_full_eval(service, 1, 500.0, correct=True)
+    time.sleep(0.02)
+    fe2 = _record_full_eval(service, 2, 350.0, correct=True)
+    service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "milestone",
+            "name": "Coalesced vectorized load",
+            "content": "Full Eval dropped from 500 us to 350 us.",
+            "gateway_record_ids": [fe2],
+        },
+    })
+    service.execute({
+        "operation": "experiment_record",
+        "request": {
+            "category": "falsification",
+            "neg_scope": "capability_absent",
+            "name": "Unverified TMA claim",
+            "content": "Bare TMA macro failed to compile.",
+            "gateway_record_ids": [fe1],
+        },
+    })
+    service.publish_research_files()
+    progress = (service.workspace / "PROGRESS.md").read_text(encoding="utf-8")
+    assert "## Verified frontier jumps" in progress
+    assert "500.00 us (base)" in progress
+    assert "350.00 us (-30.0%)" in progress
+    assert "## Key findings" in progress
+    assert "[falsification][ATTEMPT_ONLY]" in progress
+    assert "## Target-hardware Wiki coverage & stagnation" in progress
+    assert "ppu.cp.async.aiu.bulk.tensor" in progress
+
+    # Digest renderer itself enforces MAX_DIGEST_BYTES hard cap
+    huge_digest = {
+        "jumps": [
+            {
+                "kernel_commit_id": f"{i:040x}",
+                "latency_us_geomean": 100.0 - i,
+                "delta_pct": -5.0,
+                "gateway_record_id": f"gateway-{i:032x}",
+                "note": "Long jump description " * 5,
+            }
+            for i in range(10)
+        ],
+        "key_findings": [
+            {
+                "category": "architecture",
+                "name": f"Finding {i} " + ("detail " * 15),
+                "gateway_record_id": f"gateway-{i:032x}",
+            }
+            for i in range(20)
+        ],
+        "dev_since_fe_improve": 15,
+        "eval_since_fe_improve": 2,
+        "probes_since_fe_improve": 17,
+        "records_since_fe_improve": 3,
+        "max_unimproved_records": 3,
+    }
+    rendered = "\n".join(render_progress_digest(huge_digest))
+    assert len(rendered.encode("utf-8")) <= MAX_DIGEST_BYTES

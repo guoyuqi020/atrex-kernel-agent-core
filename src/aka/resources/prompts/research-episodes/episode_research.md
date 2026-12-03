@@ -1,26 +1,27 @@
 ## Research memory
 
-Ideas hold the current research understanding and plan. Experiments preserve what one concrete
-implementation, probe or test changed, its evidence, and what happened; they need not repeat the
-Idea's goals, design or next-step plan. Save useful findings promptly once an attempt has enough results; combine small probes
-from the same attempt. Recording does not block implementation, measurement or submission.
+Start each Episode by reading `PROGRESS.md`: Runtime automatically projects verified Full-Evaluate
+frontier jumps, key recorded findings, target-hardware Wiki coverage, and stagnation signals there.
+Treat `research-library/index.md` as a cold archive for full details, and consult
+`.agents/skills/runtime-records/SKILL.md` for tool syntax.
 
-Reuse an Idea while its core optimization principle and target bottleneck remain the same.
-Create a new Idea when either changes materially; link the related earlier Idea in the document
-instead of expanding it to cover the whole operator. Implementation variants and probes alone do
-not require new Ideas. There is no target Idea count, and organizing Ideas never gates execution.
+Ideas hold a specific high-level optimization principle or bottleneck question. Reuse an Idea while
+its core principle and target bottleneck remain the same; create a new Idea only when either changes
+materially. Implementation variants and probes alone do not require new Ideas, and organizing Ideas
+never gates implementation, measurement, or submission.
 
-Before choosing a materially different attempt, consult relevant research: what was tried,
-what the results actually exclude, and what remains untested. One failed candidate does not
+Record an Experiment ONLY for high-signal events—NOT for routine `dev` probes or minor parameter
+sweeps:
+1. `architecture`: a structural kernel/dataflow pivot.
+2. `milestone`: a passing Full Evaluate that advances the frontier.
+3. `falsification`: a decisive bottleneck or path falsification (defaults to `attempt_only`; never
+   treat a failed compile or probe as ruling out a hardware capability without checking the
+   target-hardware Wiki by mechanism/alias and citing a real `--wiki-query-id` with
+   `--neg-scope capability_absent`).
+
+Submit Experiments concisely inline (`<= 600` chars) via CLI flags (`--category`, `--title`,
+`--change`, `--result`, `--next`, `--gateway-record-id`) without writing `scratch/` drafts.
+Runtime caps new Experiments at 3 between Full-Evaluate frontier improvements; consolidate updates
+on the same line by revising an existing record in place with `--id`. Before choosing a materially
+different attempt, check what was measured vs. what remains untested; one failed candidate does not
 rule out an entire approach.
-
-Start at `research-library/index.md`; an Idea’s `attempts.md` links its Experiments. Use
-`.agents/skills/runtime-records/SKILL.md` when consulting, creating or revising research documents.
-
-An Idea may organize proposal, validation constraints, design branches and tasks as optional documents.
-Actual attempts accumulate beneath it; tasks describe planned work, attempts preserve what happened.
-Document completeness never gates implementation or measurement.
-
-Default to a new Experiment for a new trial after changing implementation, parameters or test method.
-Use revision for correcting a record or its association, not for accumulating successive trials.
-Later evidence can cite an earlier attempt without rewriting its historical interpretation.

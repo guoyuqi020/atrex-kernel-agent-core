@@ -1,0 +1,43 @@
+{
+ "schema": "hw-1.0",
+ "id": "ppu.zwm890p.arch-feature.ppu0015-tensor-cell-mma",
+ "type": "arch-feature",
+ "status": "current",
+ "identity": {
+  "vendor": "ppu",
+  "arch": "zwm890p",
+  "product": null,
+  "feature": "ppu0015-tensor-cell-mma",
+  "sm_arch": "sm_89",
+  "availability": {
+   "sm_arch": [
+    "sm_89"
+   ],
+   "products": [
+    "zwm890p"
+   ]
+  }
+ },
+ "facts": {
+  "what": "PPU0015 (ZW-M890P) uses tc02 Tensor Cell instructions supporting wide native MMA tiles (such as m16n16k32 for FP8 e4m3/e5m2 and m16n16k64 for MXFP4 e2m1) with up to 2x FP16 relative throughput for FP8 and 4x FP16 for FP4.",
+  "why_it_matters": "Using PPU-native wider MMA atoms (ppu.mma.sync.aligned.m16n16k32) halves MMA issue count and improves accumulator reuse relative to NVIDIA-style m16n8k32 instructions.",
+  "parameters": {
+   "tensor_cell": "tc02",
+   "fp8_relative_throughput": "up to 2x FP16",
+   "fp4_relative_throughput": "up to 4x FP16"
+  },
+  "related_instructions": [
+   "ppu.mma.sync.aligned.m16n16k32"
+  ]
+ },
+ "provenance": {
+  "evidence_class": "architecture-analysis",
+  "sources": [
+   {
+    "title": "PPU0015 bottleneck interpretation and actlize mma_ppu0015.hpp",
+    "kind": "third-party-analysis",
+    "ref": "kernel_wiki/records/doc/ppu/zwm890p/cuda/any/ppu.zwm890p.cuda.gemm.actlize.json"
+   }
+  ]
+ }
+}
